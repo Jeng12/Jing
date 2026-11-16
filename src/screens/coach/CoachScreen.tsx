@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Share,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,7 +19,17 @@ import { CoachReport } from '../../types/tracker';
 import { useTracker } from '../../store/TrackerContext';
 import { useSession } from '../../store/SessionContext';
 import { clearAiCredentials, getAiCredentials, setAiCredentials } from '../../services/apiKeyStore';
-import { AiCredentials, AiProvider, ChatTurn, PROVIDER_NAMES, describeAiError, detectProvider } from '../../services/ai';
+import {
+  AiCredentials,
+  AiError,
+  AiProvider,
+  ChatTurn,
+  ConnectionResult,
+  PROVIDER_NAMES,
+  describeAiError,
+  detectProvider,
+  testConnection,
+} from '../../services/ai';
 import { analyzeRecent, askCoach, questionOnly } from '../../services/coach';
 import { timeAgo } from '../../utils/trackerStats';
 import AuthButton from '../../components/AuthButton';
@@ -31,6 +52,9 @@ export default function CoachScreen({ navigation }: Props) {
   const [report, setReport] = useState<CoachReport | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState('');
+  const [errorDetail, setErrorDetail] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionResult | null>(null);
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
@@ -66,18 +90,29 @@ export default function CoachScreen({ navigation }: Props) {
   const removeKey = async () => {
     await clearAiCredentials();
     setCreds(null);
+    setTestResult(null);
+  };
+
+  const runTest = async () => {
+    if (!creds || testing) return;
+    setTesting(true);
+    setTestResult(null);
+    setTestResult(await testConnection(creds));
+    setTesting(false);
   };
 
   const analyze = async () => {
     if (!creds) return;
     setAnalyzing(true);
     setError('');
+    setErrorDetail('');
     try {
       const result = await analyzeRecent(creds, data, profile.name);
       setReport(result);
       AsyncStorage.setItem(REPORT_KEY, JSON.stringify(result)).catch(() => undefined);
     } catch (e) {
       setError(describeAiError(e, provider));
+      setErrorDetail(e instanceof AiError ? [e.detail, e.message].filter(Boolean).join(' · ') : '');
     } finally {
       setAnalyzing(false);
     }
@@ -88,6 +123,7 @@ export default function CoachScreen({ navigation }: Props) {
     if (!creds || !q || asking) return;
     setAsking(true);
     setError('');
+    setErrorDetail('');
     setQuestion('');
     setHistory([...history, { role: 'user', content: q }]);
     try {
@@ -98,6 +134,7 @@ export default function CoachScreen({ navigation }: Props) {
       setHistory(history);
       setQuestion(q);
       setError(describeAiError(e, provider));
+      setErrorDetail(e instanceof AiError ? [e.detail, e.message].filter(Boolean).join(' · ') : '');
     } finally {
       setAsking(false);
       setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 100);
@@ -210,10 +247,36 @@ export default function CoachScreen({ navigation }: Props) {
             </>
           )}
           {!!error && <Text style={styles.error}>{error}</Text>}
+          {!!errorDetail && <Text style={styles.errorDetail}>Details: {errorDetail}</Text>}
           {creds && (
-            <TouchableOpacity style={styles.removeKey} onPress={removeKey}>
-              <Text style={styles.removeKeyText}>Remove API key from this phone</Text>
-            </TouchableOpacity>
+            <View style={styles.tools}>
+              <TouchableOpacity style={styles.testBtn} onPress={runTest} disabled={testing}>
+                {testing ? (
+                  <ActivityIndicator color={colors.primary} size="small" />
+                ) : (
+                  <Ionicons name="pulse-outline" size={16} color={colors.primary} />
+                )}
+                <Text style={styles.testText}>{testing ? 'Testing…' : `Test ${aiName} connection`}</Text>
+              </TouchableOpacity>
+              {testResult && (
+                <View style={[styles.testResult, testResult.ok ? styles.testOk : styles.testFail]}>
+                  <Text style={styles.testResultText}>
+                    {testResult.ok ? `✓ Connected. Model: ${testResult.model}` : `✗ ${testResult.message}`}
+                  </Text>
+                  {!testResult.ok && !!testResult.detail && <Text style={styles.errorDetail}>Details: {testResult.detail}</Text>}
+                  {!testResult.ok && (
+                    <TouchableOpacity
+                      onPress={() => Share.share({ message: `Jing AI Coach test (${aiName}): ${testResult.message}\n${testResult.detail ?? ''}` })}
+                    >
+                      <Text style={styles.link}>Share these details</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+              <TouchableOpacity style={styles.removeKey} onPress={removeKey}>
+                <Text style={styles.removeKeyText}>Remove API key from this phone</Text>
+              </TouchableOpacity>
+            </View>
           )}
         </ScrollView>
 
@@ -273,6 +336,15 @@ const styles = StyleSheet.create({
   userText: { color: colors.background, fontSize: 14, lineHeight: 20 },
   coachText: { color: colors.white, fontSize: 14, lineHeight: 21 },
   error: { color: colors.danger, fontSize: 13, lineHeight: 19, marginTop: 12, textAlign: 'center' },
+  errorDetail: { color: colors.gray, fontSize: 11, lineHeight: 16, marginTop: 6, textAlign: 'center' },
+  tools: { marginTop: 18 },
+  testBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10 },
+  testText: { color: colors.primary, fontSize: 14, fontWeight: '600' },
+  testResult: { borderRadius: 14, padding: 12, gap: 6, borderWidth: 1 },
+  testOk: { borderColor: colors.success },
+  testFail: { borderColor: colors.danger },
+  testResultText: { color: colors.white, fontSize: 13, lineHeight: 19 },
+  link: { color: colors.primary, fontSize: 13, fontWeight: '600', textAlign: 'center', marginTop: 4 },
   removeKey: { alignItems: 'center', paddingVertical: 18 },
   removeKeyText: { color: colors.gray, fontSize: 12, textDecorationLine: 'underline' },
   inputBar: {

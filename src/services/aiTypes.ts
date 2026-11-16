@@ -61,8 +61,29 @@ export class AiError extends Error {
   constructor(
     readonly kind: AiErrorKind,
     message: string,
+    /** Technical detail (HTTP status, service status code, model) shown small under the error. */
+    readonly detail?: string,
   ) {
     super(message);
+  }
+}
+
+/** GET with a timeout; returns status and parsed JSON (null if the body is not JSON). */
+export async function getJson(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs = 30_000,
+): Promise<{ status: number; json: unknown }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  } catch (e) {
+    if (controller.signal.aborted) throw new AiError('timeout', 'Request timed out');
+    throw new AiError('network', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
   }
 }
 
