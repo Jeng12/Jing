@@ -25,6 +25,7 @@ import { SPORTS, formatDuration } from '../../utils/sports';
 import { Workout } from '../../types/tracker';
 import AuthButton from '../../components/AuthButton';
 import ScreenHeader from '../../components/ScreenHeader';
+import GarminConnectSection from './GarminConnectSection';
 import colors from '../../theme/colors';
 
 type Props = AppScreenProps<'ImportActivities'>;
@@ -115,7 +116,10 @@ export default function ImportActivitiesScreen({ navigation }: Props) {
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader title="Import Activities" onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.sectionTitle}>From Garmin Connect (API key)</Text>
+        <GarminConnectSection onOpenWorkout={workoutId => navigation.navigate('WorkoutSummary', { workoutId })} />
+
         <Text style={styles.sectionTitle}>From Garmin (Health Connect)</Text>
         {watchSupported ? (
           <View style={styles.card}>

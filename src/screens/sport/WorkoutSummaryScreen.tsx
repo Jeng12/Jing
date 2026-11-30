@@ -205,7 +205,8 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
                 ? 'Garmin Connect did not share the GPS route with Health Connect. '
                 : 'This workout has no GPS route. '}
               Add it from the activity file: on connect.garmin.com open the activity, tap the gear icon (⚙) and choose
-              Export to GPX, then choose that file here.
+              Export to GPX, then choose that file here. With a Garmin Personal API key, Sport → Import → Garmin Connect
+              adds maps for you.
             </Text>
             <AuthButton
               title={addingMap ? 'Adding map…' : 'Add map from a file'}

@@ -21,3 +21,22 @@ export async function setAiCredentials(creds: AiCredentials): Promise<void> {
 export async function clearAiCredentials(): Promise<void> {
   await SecureStore.deleteItemAsync(KEY);
 }
+
+// The Garmin Connect Personal API key (see garminApi.ts), in the same encrypted storage.
+const GARMIN_KEY = 'jing.garminApiKey';
+
+export async function getGarminKey(): Promise<string | null> {
+  try {
+    return (await SecureStore.getItemAsync(GARMIN_KEY))?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setGarminKey(key: string): Promise<void> {
+  await SecureStore.setItemAsync(GARMIN_KEY, key.trim());
+}
+
+export async function clearGarminKey(): Promise<void> {
+  await SecureStore.deleteItemAsync(GARMIN_KEY);
+}

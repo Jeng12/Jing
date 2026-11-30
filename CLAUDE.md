@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), imports Garmin activities (Health Connect, or GPX/TCX/FIT files), shows routes on an animated map with a Strava-style flyby, lets workouts be edited and trimmed, shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key.
+**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), imports Garmin activities (Garmin Connect with the user's Personal API key, Health Connect, or GPX/TCX/FIT files), shows routes on an animated map with a Strava-style flyby, lets workouts be edited and trimmed, shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key. Garmin Connect is only read, with the user's own Personal API key.
 
 ## Commands
 
@@ -31,6 +31,7 @@ If the web dev server keeps serving old code after edits, restart it with `npx e
 - **react-native-health-connect** (Garmin data via Health Connect), **react-native-ble-plx** (live heart rate)
 - **expo-location** (workout GPS, foreground only), **expo-keep-awake** (screen stays on during a workout)
 - **Route map**: MapLibre GL JS (pinned `5.24.1`, loaded from unpkg) + OpenFreeMap styles (no API key) inside **react-native-webview** (iframe on web)
+- **Garmin Connect Personal API** (`personal.connectapi.garmin.com`, the user's own key) over `fetch`
 - **Imports**: **@garmin/fitsdk** (FIT), **fflate** (Garmin "Export Original" zip), **expo-document-picker** + **expo-file-system**; **@react-native-community/slider** for trimming
 - **AI Coach**: **Gemini API** (`gemini-3.8-flash`, falling back to `gemini-flash-latest`) or **Claude API** (`claude-opus-5-5`), both over `fetch` — the Anthropic TypeScript SDK states React Native is not supported; **expo-secure-store** holds the user's API key
 - **expo-notifications**, **@react-native-async-storage/async-storage**
@@ -64,9 +65,10 @@ src/
     claude.ts                 # Claude Messages API client: refusal fallbacks, structured outputs, stop_reason checks
     coach.ts                  # AI Coach: data summary, system prompt, report schema + validation, analyze/ask functions
     trackStore.ts             # full GPS tracks, one AsyncStorage key per workout ('jing.track.<id>')
-    importWorkout.ts          # imported file / Health Connect session → Workout + compact track
+    garminApi.ts              # Garmin Connect Personal API: key → token, activity list, FIT download
+    importWorkout.ts          # imported file / Health Connect session / Garmin activity → Workout + compact track; findSameActivity, addRouteTo
     pickActivityFile.ts       # document picker + read bytes (pickActivityFile.web.ts for web)
-    apiKeyStore.ts            # { provider, key } in SecureStore (apiKeyStore.web.ts: localStorage); bare keys from older versions still load
+    apiKeyStore.ts            # AI { provider, key } and the Garmin key in SecureStore (apiKeyStore.web.ts: localStorage); bare AI keys from older versions still load
   utils/
     trackerStats.ts  # pure stats: effectiveHealth, periodTotals, streak, dailyValue, buildSummary, ...
     metrics.ts       # METRICS table (label, unit, color, icon, goal) used by Trends
@@ -87,7 +89,8 @@ src/
     sport/HeartRateScreen.tsx     # connect the watch's Broadcast Heart Rate, live bpm, zones
     sport/RoutePlaybackScreen.tsx # full-screen flyby (autoplay, 3D follow camera)
     sport/EditWorkoutScreen.tsx   # title, sport, notes, trim start/end, delete
-    sport/ImportActivitiesScreen.tsx # Garmin via Health Connect list + GPX/TCX/FIT file import
+    sport/ImportActivitiesScreen.tsx # Garmin Connect (API key), Garmin via Health Connect, GPX/TCX/FIT file import
+    sport/GarminConnectSection.tsx   # key setup, activity list, Import / Add map / Import all new
     coach/CoachScreen.tsx         # API key setup, two-week analysis, chat with the coach
     trends/TrendsScreen.tsx   # 7-day chart per metric + all-metric comparison cards
     learn/LearnScreen.tsx     # add learning sessions, today's list, topics this week
@@ -132,6 +135,7 @@ Login and sign-up call `signIn()`; Profile's Log out calls `signOut()`. Type scr
 ### Imports, routes and editing
 
 - **Tracks** are `TrackPoint` tuples `[seconds from start, lat, lon, hr|null, altitude|null]`, stored per workout by `trackStore` (kept out of `jing.tracker.v1`, which would otherwise outgrow Android's AsyncStorage row limit). `compactTrack` rounds (~1 m) and thins to ≤1500 points; `Workout.hasTrack` says one exists; `Workout.route` (≤400 [lat, lon]) stays as a lightweight outline for older code and the AI Coach.
+- **Garmin Connect Personal API** (`garminApi.ts`, best source): the user creates a key at connect.garmin.com/app/settings/personalApiToken (shown once, lasts 30 days to 1 year) and pastes it in Import. `POST /personalapitoken-service/personal-api/personal-api-key/token` with `Authorization: ApiKey <key>` returns an access token (plain text or JSON; 24 h, no refresh token), cached in memory and requested again on expiry or a 401. With `Authorization: Bearer <token>`: `GET /activitylist-service/activities/search/activities` (`start`, `limit`, `startDate`, `endDate`; a bare array or an object holding the list) and `GET /download-service/files/activity/{id}` (the original FIT, sometimes zipped). Endpoints follow Garmin's Personal API Swagger as used by its client tools; the developer site was not reachable from the build sandbox, so errors show HTTP status and path for checking on the phone. `fetchGarminWorkout` turns the FIT into a workout with the full track; activities without GPS (`hasPolyline: false`, or a FIT without positions) come from the summary (duration, distance, calories, HR, `hrTimeInZone_1..5`). `externalId` is `gc:<activityId>`.
 - **Garmin via Health Connect** (`listWatchSessions` / `importWatchSession`): exercise sessions of the last 30 days, Garmin first. Routes come from the record when shared, otherwise `requestExerciseRoute` asks the user per session; Garmin often doesn't share routes at all, so the import screen also offers files. Heart rate during the session, `Distance` and `ActiveCaloriesBurned` aggregates fill the stats (two extra read permissions). The library's typings say the route result type is a number, but Android sends `"DATA"` / `"NO_DATA"` / `"CONSENT_REQUIRED"`; `routeState` accepts both. `externalId` (`hc:<record id>` / file fingerprint) and `findSameActivity` (start within 3 min) prevent duplicates.
 - **Adding a map later**: a workout without a route shows "Add map from a file" on its summary, and the import screen offers "Add map" for a Health Connect session already imported without one, or merges a file into the matching workout. `addRouteTo` keeps the workout's id, title, notes, sport and stats and adds the track, route and elevation.
 - **Files**: `parseActivityFile` reads GPX (Garmin's `TrackPointExtension` hr), TCX (lap totals for distance, calories, time) and FIT (`@garmin/fitsdk`, semicircles → degrees, session totals); a `.zip` is unpacked first. Times are seconds from the first point; files without timestamps get 1 s spacing.
@@ -185,6 +189,6 @@ All colors come from `src/theme/colors.ts` — import the `Colors` object, never
 2. **iOS watch support** — Health Connect and BLE are wired for Android only (iOS would need HealthKit and BLE permission strings).
 3. **Background workouts** — GPS only counts while Jing is open (the screen is kept on); recording with the screen locked would need a location foreground service.
 4. **Real-time steps** — only heart rate is live; steps, sleep and activities arrive when Garmin Connect syncs to Health Connect. Truly live steps would need a Connect IQ watch app or Garmin's licensed Health SDK.
-5. **Garmin routes** depend on Garmin Connect sharing them with Health Connect; without that, import the GPX/TCX/FIT export. Map tiles and MapLibre load from the internet (no offline maps).
+5. **Garmin routes** come from the Garmin Connect Personal API (needs the user's key, which expires after at most a year) or from Health Connect when Garmin shares them; otherwise from a GPX/TCX/FIT export. Imports are manual (Import / Import all new), not automatic. Map tiles and MapLibre load from the internet (no offline maps).
 6. **Notification text** is fixed when scheduled; it reflects data as of the last time the app was open.
 7. **Unused auth assets** — the social sign-in buttons on the welcome screen do nothing.

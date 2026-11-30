@@ -1,9 +1,10 @@
 import { TrackPoint, TrackerGoals, Workout } from '../types/tracker';
-import { ParsedActivity, fileFingerprint } from '../utils/activityImport';
+import { ParsedActivity, fileFingerprint, parseActivityFile, sportFromName } from '../utils/activityImport';
 import { compactTrack, heartRateStats, trackStats } from '../utils/track';
 import { estimateCalories } from '../utils/sports';
 import { dateKey } from '../utils/trackerStats';
 import type { WatchSession, WatchSessionImport } from './healthConnect';
+import { GarminActivity, downloadGarminActivityFile } from './garminApi';
 
 // Turns imported activities into Jing workouts plus a storable track.
 
@@ -105,4 +106,73 @@ export function addRouteTo(existing: Workout, imported: ImportedWorkout): Import
     },
     points: imported.points,
   };
+}
+
+/**
+ * A Garmin Connect activity as a Jing workout: from its FIT file when that has a GPS track (map, heart rate
+ * and elevation per point), otherwise from Garmin's summary alone.
+ */
+export function workoutFromGarmin(activity: GarminActivity, parsed: ParsedActivity | null, goals: TrackerGoals): ImportedWorkout {
+  const sport = sportFromName(activity.typeKey);
+  if (parsed) {
+    const { workout, points } = workoutFromFile(parsed, goals);
+    return {
+      workout: {
+        ...workout,
+        sport: sport === 'other' ? workout.sport : sport,
+        title: activity.name ?? workout.title,
+        calories: activity.calories ?? workout.calories,
+        distanceM: workout.distanceM ?? activity.distanceM,
+        avgHeartRate: workout.avgHeartRate ?? activity.avgHeartRate,
+        maxHeartRate: workout.maxHeartRate ?? activity.maxHeartRate,
+        zoneSeconds: workout.zoneSeconds ?? activity.zoneSeconds,
+        source: 'garmin',
+        externalId: `gc:${activity.id}`,
+      },
+      points,
+    };
+  }
+  const started = new Date(activity.startedAt);
+  const durationSec = activity.durationSec;
+  return {
+    workout: {
+      id: newId(),
+      sport,
+      title: activity.name,
+      date: dateKey(started),
+      startedAt: started.toISOString(),
+      endedAt: new Date(started.getTime() + durationSec * 1000).toISOString(),
+      durationSec,
+      distanceM: activity.distanceM,
+      calories: activity.calories ?? estimateCalories(sport, durationSec, goals.weightKg),
+      elevationGainM: activity.elevationGainM,
+      avgHeartRate: activity.avgHeartRate,
+      maxHeartRate: activity.maxHeartRate,
+      zoneSeconds: activity.zoneSeconds,
+      source: 'garmin',
+      externalId: `gc:${activity.id}`,
+      hasTrack: false,
+    },
+    points: null,
+  };
+}
+
+/**
+ * Downloads a Garmin Connect activity's FIT file and turns it into a workout. Garmin errors (key, network)
+ * are thrown. A file without a GPS track (treadmill, gym) gives a workout from the summary, and
+ * `fileProblem` says why there is no map when Garmin said the activity has GPS.
+ */
+export async function fetchGarminWorkout(
+  key: string,
+  activity: GarminActivity,
+  goals: TrackerGoals,
+): Promise<ImportedWorkout & { fileProblem?: string }> {
+  if (activity.hasGps === false) return workoutFromGarmin(activity, null, goals);
+  const file = await downloadGarminActivityFile(key, activity.id);
+  try {
+    return workoutFromGarmin(activity, parseActivityFile(file.name, file.bytes), goals);
+  } catch (e) {
+    const fileProblem = activity.hasGps ? (e instanceof Error ? e.message : String(e)) : undefined;
+    return { ...workoutFromGarmin(activity, null, goals), fileProblem };
+  }
 }

@@ -19,3 +19,21 @@ export async function setAiCredentials(creds: AiCredentials): Promise<void> {
 export async function clearAiCredentials(): Promise<void> {
   localStorage.removeItem(KEY);
 }
+
+const GARMIN_KEY = 'jing.garminApiKey';
+
+export async function getGarminKey(): Promise<string | null> {
+  try {
+    return localStorage.getItem(GARMIN_KEY)?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setGarminKey(key: string): Promise<void> {
+  localStorage.setItem(GARMIN_KEY, key.trim());
+}
+
+export async function clearGarminKey(): Promise<void> {
+  localStorage.removeItem(GARMIN_KEY);
+}
