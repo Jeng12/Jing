@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import Svg, { Circle, Polyline } from 'react-native-svg';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { AppScreenProps } from '../../types/navigation';
 import { useWorkout } from '../../store/WorkoutContext';
 import { useTracker } from '../../store/TrackerContext';
 import { SPORTS, formatDistance, formatDuration, formatPace, formatSpeed } from '../../utils/sports';
 import { ZONE_LIST } from '../../utils/heartRate';
-import { routeToPoints } from '../../utils/geo';
+import { pointsFromRoute } from '../../utils/mapHtml';
+import { workoutTitle } from '../../utils/track';
+import { loadTrack } from '../../services/trackStore';
+import { TrackPoint } from '../../types/tracker';
+import RouteMapCard from '../../components/RouteMapCard';
 import AuthButton from '../../components/AuthButton';
 import ScreenHeader from '../../components/ScreenHeader';
 import Sparkline from '../../components/Sparkline';
@@ -20,20 +23,40 @@ import colors from '../../theme/colors';
 
 type Props = AppScreenProps<'WorkoutSummary'>;
 
-const ROUTE_HEIGHT = 200;
+const SOURCE_LABEL = {
+  garmin: 'Imported from Garmin',
+  healthconnect: 'Imported from Health Connect',
+  file: 'Imported from a file',
+  jing: 'Recorded in Jing',
+} as const;
 
 export default function WorkoutSummaryScreen({ navigation, route }: Props) {
   const workoutId = route.params?.workoutId;
   const { data, removeWorkout, addWorkout } = useTracker();
   const [analyzing, setAnalyzing] = useState(false);
   const [aiError, setAiError] = useState('');
-  const { draft, saveDraft, discardDraft } = useWorkout();
+  const { draft, draftTrack, saveDraft, discardDraft } = useWorkout();
+  const [track, setTrack] = useState<TrackPoint[] | null>(null);
   const [width, setWidth] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const workout = workoutId ? data.workouts.find(w => w.id === workoutId) : draft;
   const isDraft = !workoutId;
+
+  // The full track (for the animated map) is stored apart from the workout; older workouts only have a route outline.
+  const hasTrack = !!workout?.hasTrack;
+  const trackKey = `${workout?.id}:${workout?.durationSec}:${hasTrack}`;
+  useEffect(() => {
+    if (!workout) return;
+    if (isDraft) return setTrack(draftTrack);
+    if (!hasTrack) return setTrack(null);
+    let cancelled = false;
+    loadTrack(workout.id).then(points => !cancelled && setTrack(points));
+    return () => {
+      cancelled = true;
+    };
+  }, [trackKey, isDraft, draftTrack]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!workout) {
     return (
@@ -76,6 +99,7 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
         ]
       : []),
     { label: 'Calories', value: `${workout.calories} kcal` },
+    ...(workout.elevationGainM ? [{ label: 'Elevation gain', value: `${workout.elevationGainM} m` }] : []),
     ...(workout.avgHeartRate
       ? [
           { label: 'Avg heart rate', value: `${workout.avgHeartRate} bpm` },
@@ -84,19 +108,34 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
       : []),
   ];
 
-  const routePoints = workout.route && width ? routeToPoints(workout.route, width, ROUTE_HEIGHT) : '';
-  const [first, last] = routePoints ? [routePoints.split(' ')[0], routePoints.split(' ').slice(-1)[0]] : ['', ''];
+  const mapPoints = track ?? (workout.route && workout.route.length > 1 ? pointsFromRoute(workout.route) : null);
+  const title = workoutTitle(workout, sport.label);
 
   return (
     <SafeAreaView style={styles.container}>
-      <ScreenHeader title={isDraft ? 'Workout Finished' : 'Workout'} onBack={isDraft ? undefined : () => navigation.goBack()} />
+      <ScreenHeader
+        title={isDraft ? 'Workout Finished' : 'Workout'}
+        onBack={isDraft ? undefined : () => navigation.goBack()}
+        right={
+          isDraft ? undefined : (
+            <TouchableOpacity
+              style={styles.editBtn}
+              onPress={() => navigation.navigate('EditWorkout', { workoutId: workout.id })}
+              accessibilityLabel="Edit workout"
+            >
+              <Ionicons name="create-outline" size={20} color={colors.white} />
+            </TouchableOpacity>
+          )
+        }
+      />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.head}>
           <View style={[styles.sportIcon, { backgroundColor: `${sport.color}26` }]}>
             <MaterialCommunityIcons name={sport.icon} size={30} color={sport.color} />
           </View>
-          <View>
-            <Text style={styles.sportName}>{sport.label}</Text>
+          <View style={styles.flex}>
+            <Text style={styles.sportName}>{title}</Text>
+            {title !== sport.label && <Text style={styles.when}>{sport.label}</Text>}
             <Text style={styles.when}>
               {start.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })} ·{' '}
               {start.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}–
@@ -104,6 +143,18 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
             </Text>
           </View>
         </View>
+
+        {(!!workout.notes || (workout.source && workout.source !== 'jing')) && (
+          <View style={styles.meta}>
+            {!!workout.notes && <Text style={styles.notes}>{workout.notes}</Text>}
+            {workout.source && workout.source !== 'jing' && (
+              <Text style={styles.sourceText}>
+                {workout.source === 'file' ? '📄 ' : '⌚ '}
+                {SOURCE_LABEL[workout.source]}
+              </Text>
+            )}
+          </View>
+        )}
 
         <View style={styles.grid}>
           {stats.map(s => (
@@ -114,18 +165,14 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
           ))}
         </View>
 
-        {workout.route && workout.route.length > 1 && (
-          <View style={styles.card} onLayout={e => setWidth(e.nativeEvent.layout.width - 32)}>
-            <Text style={styles.cardTitle}>Route</Text>
-            {width > 0 && (
-              <Svg width={width} height={ROUTE_HEIGHT}>
-                <Polyline points={routePoints} fill="none" stroke={sport.color} strokeWidth={4} strokeLinejoin="round" strokeLinecap="round" />
-                {!!first && <Circle cx={first.split(',')[0]} cy={first.split(',')[1]} r={6} fill={colors.success} />}
-                {!!last && <Circle cx={last.split(',')[0]} cy={last.split(',')[1]} r={6} fill={colors.danger} />}
-              </Svg>
-            )}
-            <Text style={styles.footnote}>Green is the start, red is the finish.</Text>
-          </View>
+        {mapPoints && mapPoints.length > 1 && (
+          <RouteMapCard
+            points={mapPoints}
+            routeColor={sport.color}
+            maxHeartRate={data.goals.maxHeartRate}
+            showSpeed={sport.showSpeed}
+            onPlayFlyby={() => navigation.navigate('RoutePlayback', isDraft ? undefined : { workoutId: workout.id })}
+          />
         )}
 
         {workout.heartRateSeries && workout.heartRateSeries.length > 1 && (
@@ -220,6 +267,18 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  flex: { flex: 1 },
+  editBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  meta: { backgroundColor: colors.card, borderRadius: 16, padding: 14, marginBottom: 16, gap: 6 },
+  notes: { color: colors.white, fontSize: 14, lineHeight: 20 },
+  sourceText: { color: colors.gray, fontSize: 12 },
   content: { padding: 20, paddingBottom: 32 },
   empty: { color: colors.gray, fontSize: 14, padding: 24 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },

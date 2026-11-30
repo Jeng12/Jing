@@ -6,9 +6,11 @@ interface Props {
   title: string;
   /** Leave out to hide the back button (e.g. an unsaved workout that must be saved or discarded). */
   onBack?: () => void;
+  /** Optional action on the right, e.g. an Edit button. */
+  right?: React.ReactNode;
 }
 
-export default function ScreenHeader({ title, onBack }: Props) {
+export default function ScreenHeader({ title, onBack, right }: Props) {
   return (
     <View style={styles.header}>
       {onBack ? (
@@ -19,7 +21,7 @@ export default function ScreenHeader({ title, onBack }: Props) {
         <View style={styles.spacer} />
       )}
       <Text style={styles.title}>{title}</Text>
-      <View style={styles.spacer} />
+      {right ?? <View style={styles.spacer} />}
     </View>
   );
 }

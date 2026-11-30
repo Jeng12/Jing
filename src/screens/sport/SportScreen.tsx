@@ -8,6 +8,7 @@ import { useWorkout, movingSeconds } from '../../store/WorkoutContext';
 import { useLiveHeartRate } from '../../store/LiveHeartRateContext';
 import { dayRange } from '../../utils/trackerStats';
 import { SPORTS, SPORT_ORDER, formatDistance, formatDuration } from '../../utils/sports';
+import { workoutTitle } from '../../utils/track';
 import colors from '../../theme/colors';
 
 type Props = TabScreenProps<'Sport'>;
@@ -46,8 +47,20 @@ export default function SportScreen({ navigation }: Props) {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={styles.title}>Sport</Text>
-        <Text style={styles.subtitle}>Record a workout with live heart rate and GPS</Text>
+        <View style={styles.titleRow}>
+          <View style={styles.flex}>
+            <Text style={styles.title}>Sport</Text>
+            <Text style={styles.subtitle}>Record a workout with live heart rate and GPS</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.importBtn}
+            onPress={() => navigation.navigate('ImportActivities')}
+            accessibilityLabel="Import activities"
+          >
+            <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+            <Text style={styles.importText}>Import</Text>
+          </TouchableOpacity>
+        </View>
 
         {workout.active && (
           <TouchableOpacity style={[styles.banner, styles.bannerActive]} onPress={() => navigation.navigate('Workout')}>
@@ -121,7 +134,7 @@ export default function SportScreen({ navigation }: Props) {
 
         <Text style={styles.sectionTitle}>Recent workouts</Text>
         {recent.length === 0 ? (
-          <Text style={styles.empty}>No workouts yet. Pick a sport above to start one.</Text>
+          <Text style={styles.empty}>No workouts yet. Pick a sport above to start one, or import from Garmin.</Text>
         ) : (
           recent.map(w => {
             const sport = SPORTS[w.sport];
@@ -135,7 +148,10 @@ export default function SportScreen({ navigation }: Props) {
                   <MaterialCommunityIcons name={sport.icon} size={22} color={sport.color} />
                 </View>
                 <View style={styles.flex}>
-                  <Text style={styles.rowTitle}>{sport.label}</Text>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {workoutTitle(w, sport.label)}
+                    {w.source === 'garmin' || w.source === 'healthconnect' ? '  ⌚' : w.source === 'file' ? '  📄' : ''}
+                  </Text>
                   <Text style={styles.rowText}>{workoutTime(w.startedAt)}</Text>
                 </View>
                 <View style={styles.rowStats}>
@@ -159,6 +175,19 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: 20, paddingBottom: 32 },
   flex: { flex: 1 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  importBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginTop: 6,
+  },
+  importText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   title: { color: colors.white, fontSize: 28, fontWeight: '700' },
   subtitle: { color: colors.gray, fontSize: 13, marginTop: 2, marginBottom: 16 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, padding: 14, marginBottom: 12 },

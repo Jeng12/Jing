@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key.
+**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), imports Garmin activities (Health Connect, or GPX/TCX/FIT files), shows routes on an animated map with a Strava-style flyby, lets workouts be edited and trimmed, shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key.
 
 ## Commands
 
@@ -30,6 +30,8 @@ If the web dev server keeps serving old code after edits, restart it with `npx e
 - **react-native-svg** (rings, sparkline), **@expo/vector-icons** (Ionicons)
 - **react-native-health-connect** (Garmin data via Health Connect), **react-native-ble-plx** (live heart rate)
 - **expo-location** (workout GPS, foreground only), **expo-keep-awake** (screen stays on during a workout)
+- **Route map**: MapLibre GL JS (pinned `5.24.1`, loaded from unpkg) + OpenFreeMap styles (no API key) inside **react-native-webview** (iframe on web)
+- **Imports**: **@garmin/fitsdk** (FIT), **fflate** (Garmin "Export Original" zip), **expo-document-picker** + **expo-file-system**; **@react-native-community/slider** for trimming
 - **AI Coach**: **Gemini API** (`gemini-3.8-flash`, falling back to `gemini-flash-latest`) or **Claude API** (`claude-opus-5-5`), both over `fetch` — the Anthropic TypeScript SDK states React Native is not supported; **expo-secure-store** holds the user's API key
 - **expo-notifications**, **@react-native-async-storage/async-storage**
 - **New Architecture** enabled (app.json)
@@ -42,13 +44,14 @@ app.json             # Expo config (name: Jing, portrait, dark, health/BLE permi
 src/
   types/
     navigation.ts    # param lists + AuthScreenProps / AppScreenProps / TabScreenProps helpers
-    tracker.ts       # LearningSession, HealthLog, WatchDay, TrackerGoals, TrackerData, Workout, SportKey, WatchDiagnostics, MetricKey
+    tracker.ts       # LearningSession, HealthLog, WatchDay, TrackerGoals, TrackerData, Workout, TrackPoint, SportKey, WatchDiagnostics, MetricKey
   theme/colors.ts    # all colors, including one accent per metric and heart-rate zone colors
   store/
     SessionContext.tsx        # mock sign-in + profile (AsyncStorage 'jing.session.v1')
     TrackerContext.tsx        # logs, goals, watch data, reminder (AsyncStorage 'jing.tracker.v1')
     LiveHeartRateContext.tsx  # Bluetooth scan/connect state, live bpm, session stats, zones
-    WorkoutContext.tsx        # active workout (timer, pauses, GPS, heart rate) and the unsaved draft
+    WorkoutContext.tsx        # active workout (timer, pauses, GPS, heart rate, full track) and the unsaved draft + draftTrack
+    useMapPrefs.ts            # remembered map style and route colouring
   services/
     healthConnect.android.ts  # reads Garmin data from Health Connect + diagnostics
     healthConnect.ts          # no-op fallback (iOS/web), same exports
@@ -60,6 +63,9 @@ src/
     gemini.ts                 # Gemini generateContent client: model fallback, JSON schema, safety/finish checks, thought parts filtered
     claude.ts                 # Claude Messages API client: refusal fallbacks, structured outputs, stop_reason checks
     coach.ts                  # AI Coach: data summary, system prompt, report schema + validation, analyze/ask functions
+    trackStore.ts             # full GPS tracks, one AsyncStorage key per workout ('jing.track.<id>')
+    importWorkout.ts          # imported file / Health Connect session → Workout + compact track
+    pickActivityFile.ts       # document picker + read bytes (pickActivityFile.web.ts for web)
     apiKeyStore.ts            # { provider, key } in SecureStore (apiKeyStore.web.ts: localStorage); bare keys from older versions still load
   utils/
     trackerStats.ts  # pure stats: effectiveHealth, periodTotals, streak, dailyValue, buildSummary, ...
@@ -67,7 +73,11 @@ src/
     heartRate.ts     # BLE packet parsing, base64 decode, heart-rate zones
     sports.ts        # SPORTS table (icon, GPS?, MET), calorie estimate, duration/distance/pace formatting
     geo.ts           # haversine distance, route thinning, route → SVG points
-  components/        # AuthButton, AuthInput, ScreenHeader, Stepper, ProgressRing, BarChart, Sparkline, TrendCard, IconBadge
+    track.ts         # track stats (distance, elevation, heart-rate zones), compactTrack, cropWorkout, workoutTitle
+    activityImport.ts # GPX / TCX / FIT / zip readers, sportFromName, file fingerprint
+    mapHtml.ts       # builds the self-contained animated map page (MapLibre + OpenFreeMap)
+    textDecoderPolyfill.ts # UTF-8 TextDecoder for Hermes, needed by the FIT decoder
+  components/        # AuthButton, AuthInput, ScreenHeader, Stepper, ProgressRing, BarChart, Sparkline, TrendCard, IconBadge, ChipRow, RouteMap (.web.tsx: iframe), RouteMapCard
   screens/
     auth/            # Root (welcome), Login, SignUp, Verification, ResetPassword, CreateNewPassword
     today/TodayScreen.tsx     # dashboard: rings, heart/sleep/water/mood tiles, quick water add
@@ -75,6 +85,9 @@ src/
     sport/WorkoutScreen.tsx       # recording: timer, heart rate + zone, distance, pace/speed, calories, pause/finish
     sport/WorkoutSummaryScreen.tsx # results, route shape, heart-rate chart, zones; save/discard or delete
     sport/HeartRateScreen.tsx     # connect the watch's Broadcast Heart Rate, live bpm, zones
+    sport/RoutePlaybackScreen.tsx # full-screen flyby (autoplay, 3D follow camera)
+    sport/EditWorkoutScreen.tsx   # title, sport, notes, trim start/end, delete
+    sport/ImportActivitiesScreen.tsx # Garmin via Health Connect list + GPX/TCX/FIT file import
     coach/CoachScreen.tsx         # API key setup, two-week analysis, chat with the coach
     trends/TrendsScreen.tsx   # 7-day chart per metric + all-metric comparison cards
     learn/LearnScreen.tsx     # add learning sessions, today's list, topics this week
@@ -94,7 +107,8 @@ AuthStack (NativeStack)       ← when signed out
 
 AppStack (NativeStack)        ← when signed in
   Tabs (BottomTabs): Today | Sport | Trends | Learn | Profile
-  LogHealth, Summary, Watch, Goals, EditProfile, HeartRate, Coach, Workout, WorkoutSummary   ← opened from any tab
+  LogHealth, Summary, Watch, Goals, EditProfile, HeartRate, Coach, Workout, WorkoutSummary,
+  RoutePlayback, EditWorkout, ImportActivities   ← opened from any tab
 ```
 
 Login and sign-up call `signIn()`; Profile's Log out calls `signOut()`. Type screens with `TabScreenProps<'Today'>`, `AppScreenProps<'Watch'>` or `AuthScreenProps<'Login'>` from `src/types/navigation.ts`. From a tab, open another tab with `navigation.navigate('Tabs', { screen: 'Sport' })`. Finishing a workout replaces `Workout` with `WorkoutSummary`, so Back returns to the tabs.
@@ -114,6 +128,14 @@ Login and sign-up call `signIn()`; Profile's Log out calls `signOut()`. Type scr
 - Heart rate comes from `LiveHeartRateContext` when the watch is broadcasting; each new sample adds to avg/max, zone seconds and a 10-second series for the summary chart.
 - Calories are an estimate: MET (per sport, in `SPORTS`) × `goals.weightKg` × hours.
 - **Finish** stores a `draft`; the summary screen saves it to `TrackerData.workouts` or discards it. If the user leaves without choosing, the Sport tab shows an "Unsaved" banner.
+
+### Imports, routes and editing
+
+- **Tracks** are `TrackPoint` tuples `[seconds from start, lat, lon, hr|null, altitude|null]`, stored per workout by `trackStore` (kept out of `jing.tracker.v1`, which would otherwise outgrow Android's AsyncStorage row limit). `compactTrack` rounds (~1 m) and thins to ≤1500 points; `Workout.hasTrack` says one exists; `Workout.route` (≤400 [lat, lon]) stays as a lightweight outline for older code and the AI Coach.
+- **Garmin via Health Connect** (`listWatchSessions` / `importWatchSession`): exercise sessions of the last 30 days, Garmin first. Routes come from the record when shared, otherwise `requestExerciseRoute` asks the user per session; Garmin often doesn't share routes at all, so the import screen also offers files. Heart rate during the session, `Distance` and `ActiveCaloriesBurned` aggregates fill the stats (two extra read permissions). `externalId` (`hc:<record id>` / file fingerprint) prevents duplicate imports.
+- **Files**: `parseActivityFile` reads GPX (Garmin's `TrackPointExtension` hr), TCX (lap totals for distance, calories, time) and FIT (`@garmin/fitsdk`, semicircles → degrees, session totals); a `.zip` is unpacked first. Times are seconds from the first point; files without timestamps get 1 s spacing.
+- **Map** (`mapHtml.ts`): the route line uses `lineMetrics` + a `line-gradient` `step` expression on `line-progress`, rebuilt each frame up to the current position, so it draws itself and can be coloured by heart-rate zone, pace (≈30 s window, 10th–90th percentile ramp) or elevation. The camera follows with pitch 60 and a smoothed bearing to a point ~60 m ahead, or stays on the overview. Playback is 24 s for the whole route at 1× (2×, 4×), with a scrubber. Embedded maps use `cooperativeGestures` so the page still scrolls. On web the iframe is sandboxed (no access to the app's storage, where the web build keeps the API key), so the page installs an in-memory `localStorage` for MapLibre.
+- **Editing** (`EditWorkoutScreen`): title, sport, notes; trimming with `cropWorkout` moves `startedAt`, re-bases the track and recomputes distance, time, elevation, heart-rate stats and calories (scaled, or re-estimated from MET for Jing workouts), and clears the saved AI analysis.
 
 ### AI Coach
 
@@ -162,5 +184,6 @@ All colors come from `src/theme/colors.ts` — import the `Colors` object, never
 2. **iOS watch support** — Health Connect and BLE are wired for Android only (iOS would need HealthKit and BLE permission strings).
 3. **Background workouts** — GPS only counts while Jing is open (the screen is kept on); recording with the screen locked would need a location foreground service.
 4. **Real-time steps** — only heart rate is live; steps, sleep and activities arrive when Garmin Connect syncs to Health Connect. Truly live steps would need a Connect IQ watch app or Garmin's licensed Health SDK.
-5. **Notification text** is fixed when scheduled; it reflects data as of the last time the app was open.
-6. **Unused auth assets** — the social sign-in buttons on the welcome screen do nothing.
+5. **Garmin routes** depend on Garmin Connect sharing them with Health Connect; without that, import the GPX/TCX/FIT export. Map tiles and MapLibre load from the internet (no offline maps).
+6. **Notification text** is fixed when scheduled; it reflects data as of the last time the app was open.
+7. **Unused auth assets** — the social sign-in buttons on the welcome screen do nothing.

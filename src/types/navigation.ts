@@ -32,6 +32,10 @@ export type AppStackParamList = {
   Workout: undefined;
   /** Without an id: the workout that was just finished and is not saved yet. */
   WorkoutSummary: { workoutId?: string } | undefined;
+  /** Full-screen animated route; without an id, the unsaved draft. */
+  RoutePlayback: { workoutId?: string } | undefined;
+  EditWorkout: { workoutId: string };
+  ImportActivities: undefined;
 };
 
 export type AuthScreenProps<T extends keyof AuthStackParamList> = NativeStackScreenProps<AuthStackParamList, T>;

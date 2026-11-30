@@ -46,6 +46,9 @@ function workoutFacts(w: Workout) {
   return {
     date: w.date,
     sport: SPORTS[w.sport].label,
+    title: w.title,
+    source: w.source,
+    elevationGainM: w.elevationGainM,
     minutes: Math.round(w.durationSec / 60),
     km: w.distanceM ? round1(w.distanceM / 1000) : undefined,
     avgHr: w.avgHeartRate,

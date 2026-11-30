@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
-import { SportKey, Workout } from '../types/tracker';
+import { SportKey, TrackPoint, Workout } from '../types/tracker';
 import { SPORTS, estimateCalories } from '../utils/sports';
 import { distanceMeters, thin } from '../utils/geo';
 import { heartRateZone } from '../utils/heartRate';
 import { dateKey } from '../utils/trackerStats';
+import { compactTrack } from '../utils/track';
+import { saveTrack } from '../services/trackStore';
 import { useTracker } from './TrackerContext';
 import { useLiveHeartRate } from './LiveHeartRateContext';
 
@@ -26,6 +28,8 @@ export interface ActiveWorkout {
   pausedMs: number;
   distanceM: number;
   route: [number, number][];
+  /** Full track for the animated map and trimming: moving seconds, position, heart rate, altitude. */
+  track: TrackPoint[];
   speedMps: number | null;
   gps: GpsState;
   hrSum: number;
@@ -39,6 +43,8 @@ interface WorkoutValue {
   active: ActiveWorkout | null;
   /** A finished workout waiting to be saved or discarded. */
   draft: Workout | null;
+  /** The draft's full track, saved with it. */
+  draftTrack: TrackPoint[] | null;
   start: (sport: SportKey) => void;
   pause: () => void;
   resume: () => void;
@@ -60,6 +66,9 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
   const live = useLiveHeartRate();
   const [active, setActive] = useState<ActiveWorkout | null>(null);
   const [draft, setDraft] = useState<Workout | null>(null);
+  const [draftTrack, setDraftTrack] = useState<TrackPoint[] | null>(null);
+  const bpmRef = useRef<number | null>(null);
+  bpmRef.current = live.status === 'live' ? live.bpm : null;
 
   const gpsSub = useRef<Location.LocationSubscription | null>(null);
   const lastFix = useRef<{ point: [number, number]; at: number } | null>(null);
@@ -88,7 +97,7 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
       gpsSub.current = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 2000, distanceInterval: 3 },
         loc => {
-          const { latitude, longitude, accuracy, speed } = loc.coords;
+          const { latitude, longitude, accuracy, speed, altitude } = loc.coords;
           if (accuracy !== null && accuracy > MAX_ACCURACY_M) return setGps('searching');
           const point: [number, number] = [latitude, longitude];
           const prev = lastFix.current;
@@ -96,16 +105,22 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
           setActive(w => {
             if (!w) return w;
             const next = { ...w, gps: 'good' as const, speedMps: speed !== null && speed >= 0 ? speed : null };
+            const trackPoint: TrackPoint = [Math.round(movingSeconds(w)), latitude, longitude, bpmRef.current, altitude ?? null];
             // The first fix marks the start of the route.
-            if (!prev) return { ...next, route: w.route.length ? w.route : [point] };
+            if (!prev) return { ...next, route: w.route.length ? w.route : [point], track: w.track.length ? w.track : [trackPoint] };
             // While paused, keep following the position so resuming does not add a jump.
             if (w.pausedAt) return next;
             const d = distanceMeters(prev.point, point);
             const seconds = Math.max((loc.timestamp - prev.at) / 1000, 0.5);
             if (d / seconds > MAX_SPEED_MPS) return next;
             const lastRoute = w.route[w.route.length - 1];
-            const route = !lastRoute || distanceMeters(lastRoute, point) >= MIN_ROUTE_STEP_M ? [...w.route, point] : w.route;
-            return { ...next, distanceM: w.distanceM + d, route };
+            const moved = !lastRoute || distanceMeters(lastRoute, point) >= MIN_ROUTE_STEP_M;
+            return {
+              ...next,
+              distanceM: w.distanceM + d,
+              route: moved ? [...w.route, point] : w.route,
+              track: moved ? [...w.track, trackPoint] : w.track,
+            };
           });
         },
       );
@@ -120,6 +135,7 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
       lastHrAt.current = null;
       lastSeriesAt.current = null;
       setDraft(null);
+      setDraftTrack(null);
       setActive({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         sport,
@@ -128,6 +144,7 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
         pausedMs: 0,
         distanceM: 0,
         route: [],
+        track: [],
         speedMps: null,
         gps: 'off',
         hrSum: 0,
@@ -170,18 +187,28 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
       zoneSeconds: hasHr ? active.zoneSeconds.map(Math.round) : undefined,
       heartRateSeries: active.hrSeries.length > 1 ? active.hrSeries : undefined,
       route: active.route.length > 1 ? thin(active.route, ROUTE_MAX_POINTS) : undefined,
+      source: 'jing',
+      hasTrack: active.track.length > 1,
     });
+    setDraftTrack(active.track.length > 1 ? compactTrack(active.track) : null);
     setActive(null);
     stopGps();
     deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
   }, [active, stopGps, data.goals.weightKg]);
 
   const saveDraft = useCallback(() => {
-    if (draft) addWorkout(draft);
+    if (draft) {
+      addWorkout(draft);
+      if (draftTrack) saveTrack(draft.id, draftTrack).catch(() => undefined);
+    }
     setDraft(null);
-  }, [draft, addWorkout]);
+    setDraftTrack(null);
+  }, [draft, draftTrack, addWorkout]);
 
-  const discardDraft = useCallback(() => setDraft(null), []);
+  const discardDraft = useCallback(() => {
+    setDraft(null);
+    setDraftTrack(null);
+  }, []);
 
   // Each new heart-rate sample from the watch (a new samples array) counts toward the running workout.
   useEffect(() => {
@@ -222,8 +249,8 @@ export function WorkoutProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ active, draft, start, pause, resume, finish, saveDraft, discardDraft }),
-    [active, draft, start, pause, resume, finish, saveDraft, discardDraft],
+    () => ({ active, draft, draftTrack, start, pause, resume, finish, saveDraft, discardDraft }),
+    [active, draft, draftTrack, start, pause, resume, finish, saveDraft, discardDraft],
   );
   return <WorkoutContext.Provider value={value}>{children}</WorkoutContext.Provider>;
 }

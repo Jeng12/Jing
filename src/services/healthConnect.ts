@@ -1,4 +1,4 @@
-import { WatchDay, WatchDiagnostics } from '../types/tracker';
+import { SportKey, TrackPoint, WatchDay, WatchDiagnostics } from '../types/tracker';
 
 // Fallback for platforms without Health Connect (iOS, web).
 // Android resolves to healthConnect.android.ts instead.
@@ -30,3 +30,32 @@ export async function diagnoseWatch(): Promise<WatchDiagnostics> {
 }
 
 export function openWatchSettings(): void {}
+
+/** An exercise session found in Health Connect (from Garmin Connect or another app). */
+export interface WatchSession {
+  id: string;
+  title?: string;
+  sport: SportKey;
+  startedAt: string; // ISO
+  endedAt: string; // ISO
+  source: string; // package name of the app that wrote it
+  fromGarmin: boolean;
+  /** 'ask': Android will ask the user before sharing the route. */
+  route: 'available' | 'ask' | 'none';
+}
+
+export interface WatchSessionImport {
+  points: TrackPoint[] | null;
+  /** [seconds from start, bpm] */
+  heartRate: [number, number][];
+  distanceM?: number;
+  calories?: number;
+}
+
+export async function listWatchSessions(_days = 30): Promise<WatchSession[]> {
+  return [];
+}
+
+export async function importWatchSession(_session: WatchSession): Promise<WatchSessionImport> {
+  throw new Error('Importing from Health Connect works in the Android app.');
+}

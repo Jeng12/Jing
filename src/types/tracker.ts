@@ -62,10 +62,27 @@ export interface TrackerData {
 
 export type SportKey = 'run' | 'walk' | 'cycle' | 'hike' | 'gym' | 'yoga' | 'football' | 'basketball' | 'other';
 
-/** A workout recorded in Sport mode. */
+/**
+ * One point of a GPS track: [seconds from start, latitude, longitude, heart rate or null, altitude m or null].
+ * Kept as a tuple so long tracks stay small in storage.
+ */
+export type TrackPoint = [number, number, number, number | null, number | null];
+
+export type WorkoutSource = 'jing' | 'garmin' | 'healthconnect' | 'file';
+
+/** A workout recorded in Sport mode, or imported from Garmin / a GPX, TCX or FIT file. */
 export interface Workout {
   id: string;
   sport: SportKey;
+  /** User-editable name; when missing the sport name is shown. */
+  title?: string;
+  notes?: string;
+  source?: WorkoutSource;
+  /** Health Connect record id or file fingerprint, so the same activity is not imported twice. */
+  externalId?: string;
+  elevationGainM?: number;
+  /** True when a full track is saved separately (trackStore), for the animated map and trimming. */
+  hasTrack?: boolean;
   date: string; // local YYYY-MM-DD of the start
   startedAt: string; // ISO
   endedAt: string; // ISO

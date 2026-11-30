@@ -1,5 +1,8 @@
 import {
   aggregateGroupByDuration,
+  aggregateRecord,
+  ExerciseType,
+  requestExerciseRoute,
   getGrantedPermissions,
   getSdkStatus,
   initialize,
@@ -10,8 +13,9 @@ import {
   SleepStageType,
 } from 'react-native-health-connect';
 import type { Permission, RecordResult, RecordType } from 'react-native-health-connect';
-import { WatchDay, WatchDiagnostics, WatchDiagnosticsRow } from '../types/tracker';
-import type { WatchAvailability } from './healthConnect';
+import { TrackPoint, WatchDay, WatchDiagnostics, WatchDiagnosticsRow } from '../types/tracker';
+import { sportFromName } from '../utils/activityImport';
+import type { WatchAvailability, WatchSession, WatchSessionImport } from './healthConnect';
 
 // Garmin Connect copies the watch's data into Health Connect after each watch sync; this reads it back.
 // Health Connect only exists in an installed build, not in Expo Go.
@@ -19,7 +23,12 @@ import type { WatchAvailability } from './healthConnect';
 const READ_TYPES = ['Steps', 'SleepSession', 'ExerciseSession', 'RestingHeartRate', 'HeartRate'] as const;
 type ReadType = (typeof READ_TYPES)[number];
 
-const READ_PERMISSIONS: Permission[] = READ_TYPES.map(recordType => ({ accessType: 'read', recordType }));
+const READ_PERMISSIONS: Permission[] = [
+  ...READ_TYPES.map(recordType => ({ accessType: 'read' as const, recordType })),
+  // Used when importing a Garmin activity: its distance and calories.
+  { accessType: 'read', recordType: 'Distance' },
+  { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
+];
 
 const AWAKE_STAGES: number[] = [SleepStageType.AWAKE, SleepStageType.OUT_OF_BED];
 const MAX_PAGES = 20;
@@ -273,4 +282,97 @@ export async function diagnoseWatch(): Promise<WatchDiagnostics> {
     }),
   );
   return { status, granted: grantedTypes, rows, checkedAt };
+}
+
+// ---------- activities (exercise sessions) ----------
+
+const ROUTE_DATA = 0;
+const ROUTE_CONSENT_REQUIRED = 2;
+
+/** A route point as Health Connect returns it (the library does not export its Location type). */
+type RouteLocation = Awaited<ReturnType<typeof requestExerciseRoute>>[number];
+
+/** The typings say { value, unit }, but the Android side sends { inMeters, ... }; accept both. */
+function altitudeMeters(altitude: unknown): number | null {
+  const a = altitude as { inMeters?: number; value?: number } | undefined;
+  const m = a?.inMeters ?? a?.value;
+  return typeof m === 'number' && Number.isFinite(m) ? m : null;
+}
+
+function exerciseName(type: number): string {
+  return Object.entries(ExerciseType).find(([, value]) => value === type)?.[0] ?? 'OTHER_WORKOUT';
+}
+
+/** Exercise sessions (Garmin first) from the last `days` days, newest first. */
+export async function listWatchSessions(days = 30): Promise<WatchSession[]> {
+  if (!(await initialize())) throw new Error('Health Connect could not start on this phone');
+  const end = new Date();
+  const start = new Date();
+  start.setDate(start.getDate() - days);
+  const records = await readAll('ExerciseSession', start, end);
+  return records
+    .map(r => ({
+      id: r.metadata?.id ?? `${r.startTime}`,
+      title: r.title || undefined,
+      sport: sportFromName(exerciseName(r.exerciseType)),
+      startedAt: r.startTime,
+      endedAt: r.endTime,
+      source: originOf(r),
+      fromGarmin: isGarmin(r),
+      route: (r.exerciseRoute?.type === ROUTE_DATA && (r.exerciseRoute.route?.length ?? 0) > 1
+        ? 'available'
+        : r.exerciseRoute?.type === ROUTE_CONSENT_REQUIRED
+          ? 'ask'
+          : 'none') as WatchSession['route'],
+    }))
+    .sort((a, b) => (a.fromGarmin === b.fromGarmin ? b.startedAt.localeCompare(a.startedAt) : a.fromGarmin ? -1 : 1));
+}
+
+/**
+ * Everything Jing keeps for one session: route (asking Android for consent when the route is protected),
+ * heart rate during it, distance and active calories.
+ */
+export async function importWatchSession(session: WatchSession): Promise<WatchSessionImport> {
+  if (!(await initialize())) throw new Error('Health Connect could not start on this phone');
+  const start = new Date(session.startedAt);
+  const end = new Date(session.endedAt);
+  const t0 = start.getTime();
+
+  let route: RouteLocation[] = [];
+  if (session.route !== 'none') {
+    const records = await attempt(() => readAll('ExerciseSession', start, end));
+    const record = records?.find(r => (r.metadata?.id ?? '') === session.id);
+    if (record?.exerciseRoute?.type === ROUTE_DATA) route = record.exerciseRoute.route ?? [];
+    else route = (await attempt(() => requestExerciseRoute(session.id))) ?? [];
+  }
+
+  const heart = preferGarmin((await attempt(() => readAll('HeartRate', start, end))) ?? []).records;
+  const samples: [number, number][] = heart
+    .flatMap(r => r.samples ?? [])
+    .map(s => [(new Date(s.time).getTime() - t0) / 1000, s.beatsPerMinute] as [number, number])
+    .filter(([t]) => t >= 0)
+    .sort((a, b) => a[0] - b[0]);
+
+  // Pair each route point with the nearest earlier heart-rate sample.
+  // A missing altitude arrives as 0, so all-zero altitudes mean "not recorded".
+  const allAltitudesZero = route.every(p => !altitudeMeters(p.altitude));
+  let h = 0;
+  const points: TrackPoint[] = route
+    .map(p => ({ ...p, t: (new Date(p.time).getTime() - t0) / 1000 }))
+    .sort((a, b) => a.t - b.t)
+    .map(p => {
+      while (h + 1 < samples.length && samples[h + 1][0] <= p.t) h++;
+      const hr = samples.length && Math.abs(samples[h][0] - p.t) <= 30 ? samples[h][1] : null;
+      return [p.t, p.latitude, p.longitude, hr, allAltitudesZero ? null : altitudeMeters(p.altitude)];
+    });
+
+  const range = between(start, end);
+  const distance = await attempt(() => aggregateRecord({ recordType: 'Distance', timeRangeFilter: range }));
+  const calories = await attempt(() => aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: range }));
+  return {
+    points: points.length > 1 ? points : null,
+    heartRate: samples,
+    distanceM: distance?.DISTANCE?.inMeters || undefined,
+    calories: calories?.ACTIVE_CALORIES_TOTAL?.inKilocalories ? Math.round(calories.ACTIVE_CALORIES_TOTAL.inKilocalories) : undefined,
+  };
 }
