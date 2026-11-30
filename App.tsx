@@ -36,6 +36,7 @@ import { TrackerProvider } from './src/store/TrackerContext';
 import { LiveHeartRateProvider, useLiveHeartRate } from './src/store/LiveHeartRateContext';
 import { SessionProvider, useSession } from './src/store/SessionContext';
 import { WorkoutProvider, useWorkout } from './src/store/WorkoutContext';
+import { GarminSyncProvider } from './src/store/GarminSyncContext';
 import { AuthStackParamList, AppStackParamList, MainTabParamList } from './src/types/navigation';
 import type { IconName } from './src/utils/metrics';
 import colors from './src/theme/colors';
@@ -144,11 +145,13 @@ export default function App() {
       <StatusBar style="light" />
       <SessionProvider>
         <TrackerProvider>
-          <LiveHeartRateProvider>
-            <WorkoutProvider>
-              <Root />
-            </WorkoutProvider>
-          </LiveHeartRateProvider>
+          <GarminSyncProvider>
+            <LiveHeartRateProvider>
+              <WorkoutProvider>
+                <Root />
+              </WorkoutProvider>
+            </LiveHeartRateProvider>
+          </GarminSyncProvider>
         </TrackerProvider>
       </SessionProvider>
     </SafeAreaProvider>

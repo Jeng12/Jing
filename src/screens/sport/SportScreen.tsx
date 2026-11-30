@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { TabScreenProps } from '../../types/navigation';
 import { useTracker } from '../../store/TrackerContext';
 import { useWorkout, movingSeconds } from '../../store/WorkoutContext';
 import { useLiveHeartRate } from '../../store/LiveHeartRateContext';
+import { useGarminSync } from '../../store/GarminSyncContext';
 import { dayRange } from '../../utils/trackerStats';
-import { SPORTS, SPORT_ORDER, formatDistance, formatDuration } from '../../utils/sports';
+import { SPORTS, SPORT_ORDER, formatDistance, formatDuration, formatTimeAgo } from '../../utils/sports';
 import { workoutTitle } from '../../utils/track';
 import colors from '../../theme/colors';
 
@@ -22,6 +23,7 @@ export default function SportScreen({ navigation }: Props) {
   const { data } = useTracker();
   const workout = useWorkout();
   const live = useLiveHeartRate();
+  const garmin = useGarminSync();
   const [, setTick] = useState(0);
 
   // Keep the in-progress timer on the banner moving.
@@ -35,7 +37,32 @@ export default function SportScreen({ navigation }: Props) {
   const thisWeek = data.workouts.filter(w => week.includes(w.date));
   const weekSeconds = thisWeek.reduce((sum, w) => sum + w.durationSec, 0);
   const weekMeters = thisWeek.reduce((sum, w) => sum + (w.distanceM ?? 0), 0);
-  const recent = data.workouts.slice(0, 15);
+  // Newest first by start time: imported activities can be older than workouts already in the list.
+  const recent = [...data.workouts].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 15);
+
+  // The automatic Garmin Connect check, in one line.
+  const lastImport = garmin.lastImport;
+  const recentImport = lastImport && Date.now() - Date.parse(lastImport.at) < 24 * 60 * 60 * 1000 ? lastImport : undefined;
+  const garminError = !garmin.syncing ? garmin.last?.error : undefined;
+  const garminTitle = garminError
+    ? 'Garmin Connect: check failed'
+    : recentImport && !garmin.syncing
+      ? recentImport.imported
+        ? `${recentImport.imported} new ${recentImport.imported === 1 ? 'activity' : 'activities'} from Garmin`
+        : `Added ${recentImport.maps} ${recentImport.maps === 1 ? 'map' : 'maps'} from Garmin`
+      : 'Garmin Connect';
+  const garminText = garmin.syncing
+    ? 'Checking for new activities…'
+    : garminError
+      ? garminError
+      : [
+          recentImport ? `Imported ${formatTimeAgo(recentImport.at)}` : null,
+          garmin.lastCheckAt ? `checked ${formatTimeAgo(garmin.lastCheckAt)}` : 'not checked yet',
+          garmin.auto ? null : 'automatic import is off',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+          .replace(/^./, c => c.toUpperCase());
 
   const startSport = (key: keyof typeof SPORTS) => {
     if (!workout.active) workout.start(key);
@@ -83,6 +110,29 @@ export default function SportScreen({ navigation }: Props) {
               <Text style={styles.bannerTextLight}>Save or discard it</Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.white} />
+          </TouchableOpacity>
+        )}
+
+        {!!garmin.key && (
+          <TouchableOpacity
+            style={[styles.hrRow, styles.garminRow]}
+            onPress={() => navigation.navigate('ImportActivities')}
+            accessibilityLabel="Garmin Connect status"
+          >
+            <MaterialCommunityIcons name="watch" size={20} color={garminError ? colors.danger : colors.primary} />
+            <View style={styles.flex}>
+              <Text style={[styles.hrTitle, !!garminError && styles.errorTitle]}>{garminTitle}</Text>
+              <Text style={styles.hrText} numberOfLines={2}>
+                {garminText}
+              </Text>
+            </View>
+            {garmin.syncing ? (
+              <ActivityIndicator color={colors.primary} />
+            ) : (
+              <TouchableOpacity onPress={garmin.syncNow} style={styles.refreshBtn} accessibilityLabel="Check Garmin now">
+                <Ionicons name="refresh" size={18} color={colors.primary} />
+              </TouchableOpacity>
+            )}
           </TouchableOpacity>
         )}
 
@@ -208,6 +258,9 @@ const styles = StyleSheet.create({
     marginBottom: 22,
   },
   hrTitle: { color: colors.white, fontSize: 14, fontWeight: '600' },
+  garminRow: { marginBottom: 10 },
+  errorTitle: { color: colors.danger },
+  refreshBtn: { padding: 6 },
   hrText: { color: colors.gray, fontSize: 12, marginTop: 2 },
   sectionTitle: { color: colors.white, fontSize: 17, fontWeight: '600', marginBottom: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 24 },

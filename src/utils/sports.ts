@@ -63,3 +63,15 @@ export function formatSpeed(seconds: number, meters: number): string {
   if (meters < 20 || seconds <= 0) return '--';
   return ((meters / seconds) * 3.6).toFixed(1);
 }
+
+/** "just now", "5 min ago", "3 h ago", or the date for anything older than a day. */
+export function formatTimeAgo(iso: string, now: number = Date.now()): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.max(0, Math.round((now - t) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}

@@ -1,21 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking, Switch } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useTracker } from '../../store/TrackerContext';
-import { Workout } from '../../types/tracker';
-import { clearGarminKey, getGarminKey, setGarminKey } from '../../services/apiKeyStore';
-import {
-  GARMIN_KEY_PAGE,
-  GarminActivity,
-  GarminError,
-  forgetGarminToken,
-  listGarminActivities,
-  testGarminKey,
-} from '../../services/garminApi';
-import { addRouteTo, fetchGarminWorkout, findSameActivity } from '../../services/importWorkout';
-import { saveTrack } from '../../services/trackStore';
+import { useGarminSync } from '../../store/GarminSyncContext';
+import { GARMIN_KEY_PAGE, GarminActivity, GarminError, listGarminActivities } from '../../services/garminApi';
 import { sportFromName } from '../../utils/activityImport';
-import { SPORTS, formatDistance, formatDuration } from '../../utils/sports';
+import { SPORTS, formatDistance, formatDuration, formatTimeAgo } from '../../utils/sports';
 import AuthButton from '../../components/AuthButton';
 import AuthInput from '../../components/AuthInput';
 import colors from '../../theme/colors';
@@ -25,8 +14,8 @@ interface Props {
   onOpenWorkout: (workoutId: string) => void;
 }
 
-type RowState = 'import' | 'addMap' | 'done';
-type Outcome = 'imported' | 'map' | 'noMap';
+/** 'removed': imported before, then deleted in Jing; only imported again on request. */
+type RowState = 'import' | 'addMap' | 'done' | 'removed';
 
 const DAYS = 30;
 
@@ -37,12 +26,12 @@ const KEY_STEPS = [
 ];
 
 /**
- * Garmin Connect with the user's Personal API key: lists their activities of the last 30 days and imports
- * them with the full GPS track from the FIT file, or adds the map to the same activity already in Jing.
+ * Garmin Connect with the user's Personal API key: key setup, automatic import switch, and the activities
+ * of the last 30 days to import one by one or all at once (imports go through GarminSyncContext).
  */
 export default function GarminConnectSection({ onOpenWorkout }: Props) {
-  const { data, addWorkout } = useTracker();
-  const [key, setKey] = useState<string | null | undefined>(undefined); // undefined while loading
+  const garmin = useGarminSync();
+  const { key } = garmin;
   const [keyInput, setKeyInput] = useState('');
   const [checking, setChecking] = useState(false);
   const [activities, setActivities] = useState<GarminActivity[] | null>(null);
@@ -80,23 +69,17 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
   }, []);
 
   useEffect(() => {
-    getGarminKey().then(k => {
-      setKey(k);
-      if (k) load(k);
-    });
-  }, [load]);
+    if (key) load(key);
+    else setActivities(null);
+  }, [key, load]);
 
   const saveKey = async () => {
-    const k = keyInput.trim();
     setChecking(true);
     setMessage('');
     setDetail('');
     try {
-      await testGarminKey(k);
-      await setGarminKey(k);
-      setKey(k);
+      await garmin.connect(keyInput);
       setKeyInput('');
-      await load(k);
     } catch (e) {
       showError(e, 'Could not check the key');
     } finally {
@@ -106,51 +89,29 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
 
   const removeKey = async () => {
     if (!confirmRemove) return setConfirmRemove(true);
-    await clearGarminKey();
-    forgetGarminToken();
-    setKey(null);
-    setActivities(null);
+    await garmin.disconnect();
     setConfirmRemove(false);
     setMessage('');
     setDetail('');
   };
 
-  const existingFor = (a: GarminActivity): Workout | undefined =>
-    data.workouts.find(w => w.externalId === `gc:${a.id}`) ?? findSameActivity(data.workouts, a.startedAt);
-
-  const stateOf = (a: GarminActivity, existing: Workout | undefined): RowState => {
-    if (!existing) return 'import';
+  const stateOf = (a: GarminActivity): RowState => {
+    const existing = garmin.workoutFor(a);
+    if (!existing) return garmin.isSeen(a.id) ? 'removed' : 'import';
     if (existing.hasTrack || a.hasGps === false || noGps.has(a.id)) return 'done';
     return 'addMap';
   };
 
-  /** Imports one activity, or adds its map to `existing` (the same activity already in Jing without one). */
-  const importOne = async (k: string, a: GarminActivity, existing: Workout | undefined): Promise<{ outcome: Outcome; problem?: string }> => {
-    const { workout, points, fileProblem } = await fetchGarminWorkout(k, a, data.goals);
-    if (existing) {
-      if (!points) {
-        setNoGps(prev => new Set(prev).add(a.id));
-        return { outcome: 'noMap', problem: fileProblem };
-      }
-      const merged = addRouteTo(existing, { workout, points });
-      await saveTrack(existing.id, points);
-      addWorkout(merged.workout);
-      return { outcome: 'map' };
-    }
-    if (points) await saveTrack(workout.id, points);
-    addWorkout(workout);
-    return { outcome: 'imported', problem: fileProblem };
-  };
-
   const importRow = async (a: GarminActivity) => {
-    if (!key) return;
     setBusy(a.id);
     setMessage('');
     setDetail('');
     try {
-      const { outcome, problem } = await importOne(key, a, existingFor(a));
-      if (outcome === 'noMap') setMessage('This activity has no GPS track in Garmin Connect, so there is no map to add.');
-      else if (problem) setMessage(`Imported without the map: ${problem}`);
+      const { outcome, problem } = await garmin.importActivity(a);
+      if (outcome === 'noMap') {
+        setNoGps(prev => new Set(prev).add(a.id));
+        setMessage('This activity has no GPS track in Garmin Connect, so there is no map to add.');
+      } else if (problem) setMessage(`Imported without the map: ${problem}`);
     } catch (e) {
       showError(e, 'Could not import this activity');
     } finally {
@@ -158,45 +119,45 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
     }
   };
 
-  const rows = (activities ?? []).map(a => {
-    const existing = existingFor(a);
-    return { a, existing, state: stateOf(a, existing) };
-  });
-  const todo = rows.filter(r => r.state !== 'done');
+  const rows = (activities ?? []).map(a => ({ a, existing: garmin.workoutFor(a), state: stateOf(a) }));
+  const todo = rows.filter(r => r.state === 'import' || r.state === 'addMap');
 
   const importAll = async () => {
-    if (!key || !todo.length) return;
+    if (!todo.length) return;
     setBusy('all');
     setMessage('');
     setDetail('');
     let imported = 0;
     let maps = 0;
     const failed: string[] = [];
+    let stop = '';
     for (let i = 0; i < todo.length; i++) {
-      const { a, existing } = todo[i];
+      const { a } = todo[i];
       setProgress(`${i + 1} of ${todo.length}`);
       try {
-        const { outcome } = await importOne(key, a, existing);
+        const { outcome } = await garmin.importActivity(a);
         if (outcome === 'imported') imported++;
         if (outcome === 'map') maps++;
+        if (outcome === 'noMap') setNoGps(prev => new Set(prev).add(a.id));
       } catch (e) {
         failed.push(a.name ?? SPORTS[sportFromName(a.typeKey)].label);
         if (e instanceof GarminError) setDetail(e.detail ?? '');
         // Without a working key or connection the rest would fail the same way.
         if (e instanceof GarminError && (e.kind === 'key' || e.kind === 'network' || e.kind === 'limit')) {
-          setMessage(e.message);
+          stop = e.message;
           break;
         }
       }
     }
     setProgress('');
     setBusy(null);
-    const done = [imported && `Imported ${imported} ${imported === 1 ? 'activity' : 'activities'}`, maps && `added ${maps} ${maps === 1 ? 'map' : 'maps'}`]
+    const done = [
+      imported && `Imported ${imported} ${imported === 1 ? 'activity' : 'activities'}`,
+      maps && `added ${maps} ${maps === 1 ? 'map' : 'maps'}`,
+    ]
       .filter(Boolean)
       .join(' and ');
-    setMessage(prev =>
-      [done && `${done}.`, failed.length ? `Could not import: ${failed.join(', ')}.` : '', prev].filter(Boolean).join(' '),
-    );
+    setMessage([done && `${done}.`, failed.length ? `Could not import: ${failed.join(', ')}.` : '', stop].filter(Boolean).join(' '));
   };
 
   if (key === undefined) return <ActivityIndicator color={colors.primary} style={styles.loading} />;
@@ -206,7 +167,7 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
       <View style={styles.card}>
         <Text style={styles.body}>
           Use your Garmin Personal API key to get your activities straight from Garmin Connect, with the map, heart rate
-          and elevation. No file export needed.
+          and elevation. New activities then come in by themselves, like Strava.
         </Text>
         {KEY_STEPS.map((step, i) => (
           <Text key={step} style={styles.step}>
@@ -236,20 +197,53 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
     );
   }
 
+  const last = garmin.last;
+  const status = garmin.syncing
+    ? 'Checking for new activities…'
+    : last?.error
+      ? `Last check failed: ${last.error}`
+      : garmin.lastCheckAt
+        ? `Last checked ${formatTimeAgo(garmin.lastCheckAt)}${
+            garmin.lastImport ? ` · last import ${formatTimeAgo(garmin.lastImport.at)}` : ''
+          }`
+        : '';
+
   return (
     <View style={styles.card}>
       <View style={styles.connectedRow}>
         <Ionicons name="checkmark-circle" size={20} color={colors.success} />
         <Text style={[styles.connected, styles.flex]}>Connected to Garmin Connect</Text>
         <TouchableOpacity
-          onPress={() => load(key)}
-          disabled={loading || !!busy}
+          onPress={() => {
+            load(key);
+            garmin.syncNow();
+          }}
+          disabled={loading || !!busy || garmin.syncing}
           accessibilityLabel="Refresh Garmin activities"
           style={styles.iconBtn}
         >
-          <Ionicons name="refresh" size={20} color={loading || busy ? colors.gray : colors.primary} />
+          <Ionicons name="refresh" size={20} color={loading || busy || garmin.syncing ? colors.gray : colors.primary} />
         </TouchableOpacity>
       </View>
+
+      <View style={styles.autoRow}>
+        <View style={styles.flex}>
+          <Text style={styles.autoTitle}>Import new activities automatically</Text>
+          <Text style={styles.note}>
+            Jing checks Garmin when you open it and every 15 minutes while it is open. Workouts you delete in Jing are not
+            imported again.
+          </Text>
+        </View>
+        <Switch
+          value={garmin.auto}
+          onValueChange={garmin.setAuto}
+          trackColor={{ false: colors.ringTrack, true: colors.primary }}
+          thumbColor={colors.white}
+          accessibilityLabel="Import new activities automatically"
+        />
+      </View>
+      {!!status && <Text style={[styles.note, !!last?.error && !garmin.syncing && styles.errorSmall]}>{status}</Text>}
+      {!!last?.error && !garmin.syncing && !!last.errorDetail && <Text style={styles.detail}>{last.errorDetail}</Text>}
 
       {loading && !activities ? (
         <ActivityIndicator color={colors.primary} style={styles.loading} />
@@ -282,8 +276,12 @@ export default function GarminConnectSection({ onOpenWorkout }: Props) {
                       .filter(Boolean)
                       .join(' · ')}
                   </Text>
-                  {a.hasGps !== undefined && (
-                    <Text style={[styles.badge, !a.hasGps && styles.badgeMuted]}>{a.hasGps ? 'Map' : 'No GPS'}</Text>
+                  {state === 'removed' ? (
+                    <Text style={[styles.badge, styles.badgeMuted]}>Removed from Jing</Text>
+                  ) : (
+                    a.hasGps !== undefined && (
+                      <Text style={[styles.badge, !a.hasGps && styles.badgeMuted]}>{a.hasGps ? 'Map' : 'No GPS'}</Text>
+                    )
                   )}
                 </View>
                 {busy === a.id ? (
@@ -331,11 +329,14 @@ const styles = StyleSheet.create({
   link: { color: colors.primary, fontSize: 14, fontWeight: '700' },
   note: { color: colors.gray, fontSize: 12, lineHeight: 17 },
   error: { color: colors.danger, fontSize: 13, lineHeight: 19 },
+  errorSmall: { color: colors.danger },
   message: { color: colors.white, fontSize: 13, lineHeight: 19 },
   detail: { color: colors.gray, fontSize: 11, lineHeight: 16 },
   connectedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   connected: { color: colors.white, fontSize: 14, fontWeight: '700' },
   iconBtn: { padding: 4 },
+  autoRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  autoTitle: { color: colors.white, fontSize: 14, fontWeight: '600', marginBottom: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   icon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   rowTitle: { color: colors.white, fontSize: 14, fontWeight: '700' },
