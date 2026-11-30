@@ -286,8 +286,16 @@ export async function diagnoseWatch(): Promise<WatchDiagnostics> {
 
 // ---------- activities (exercise sessions) ----------
 
-const ROUTE_DATA = 0;
-const ROUTE_CONSENT_REQUIRED = 2;
+/**
+ * Whether a session's route can be read. The library's typings say the route type is a number (0, 1, 2),
+ * but its Android code sends "DATA", "NO_DATA" or "CONSENT_REQUIRED", so both forms are accepted.
+ */
+function routeState(route: { type?: unknown; route?: unknown[] } | undefined): WatchSession['route'] {
+  const type = route?.type;
+  if ((type === 'DATA' || type === 0) && (route?.route?.length ?? 0) > 1) return 'available';
+  if (type === 'CONSENT_REQUIRED' || type === 2) return 'ask';
+  return 'none';
+}
 
 /** A route point as Health Connect returns it (the library does not export its Location type). */
 type RouteLocation = Awaited<ReturnType<typeof requestExerciseRoute>>[number];
@@ -319,11 +327,7 @@ export async function listWatchSessions(days = 30): Promise<WatchSession[]> {
       endedAt: r.endTime,
       source: originOf(r),
       fromGarmin: isGarmin(r),
-      route: (r.exerciseRoute?.type === ROUTE_DATA && (r.exerciseRoute.route?.length ?? 0) > 1
-        ? 'available'
-        : r.exerciseRoute?.type === ROUTE_CONSENT_REQUIRED
-          ? 'ask'
-          : 'none') as WatchSession['route'],
+      route: routeState(r.exerciseRoute),
     }))
     .sort((a, b) => (a.fromGarmin === b.fromGarmin ? b.startedAt.localeCompare(a.startedAt) : a.fromGarmin ? -1 : 1));
 }
@@ -342,7 +346,8 @@ export async function importWatchSession(session: WatchSession): Promise<WatchSe
   if (session.route !== 'none') {
     const records = await attempt(() => readAll('ExerciseSession', start, end));
     const record = records?.find(r => (r.metadata?.id ?? '') === session.id);
-    if (record?.exerciseRoute?.type === ROUTE_DATA) route = record.exerciseRoute.route ?? [];
+    if (record && routeState(record.exerciseRoute) === 'available') route = record.exerciseRoute?.route ?? [];
+    // Shows Android's "allow Jing to see this route" screen.
     else route = (await attempt(() => requestExerciseRoute(session.id))) ?? [];
   }
 

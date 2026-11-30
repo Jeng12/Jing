@@ -73,3 +73,36 @@ export function workoutFromSession(session: WatchSession, data: WatchSessionImpo
     points: data.points ? compactTrack(data.points) : null,
   };
 }
+
+/** Start times this close are taken to be the same activity (a watch file and its Health Connect copy, say). */
+const SAME_ACTIVITY_MS = 3 * 60 * 1000;
+
+/** A workout already in Jing that is the same activity as one starting at `startedAt`. */
+export function findSameActivity(workouts: Workout[], startedAt: string): Workout | undefined {
+  const t = new Date(startedAt).getTime();
+  return workouts.find(w => Math.abs(new Date(w.startedAt).getTime() - t) <= SAME_ACTIVITY_MS);
+}
+
+/**
+ * Puts an imported route on a workout already in Jing, for example a Garmin activity that came through
+ * Health Connect without its map. The workout keeps its id, title, notes, sport and stats; the route,
+ * elevation and any stats it was missing come from the import.
+ */
+export function addRouteTo(existing: Workout, imported: ImportedWorkout): ImportedWorkout {
+  const w = imported.workout;
+  return {
+    workout: {
+      ...existing,
+      title: existing.title ?? w.title,
+      distanceM: existing.distanceM ?? w.distanceM,
+      elevationGainM: w.elevationGainM ?? existing.elevationGainM,
+      avgHeartRate: existing.avgHeartRate ?? w.avgHeartRate,
+      maxHeartRate: existing.maxHeartRate ?? w.maxHeartRate,
+      zoneSeconds: existing.zoneSeconds ?? w.zoneSeconds,
+      heartRateSeries: existing.heartRateSeries ?? w.heartRateSeries,
+      route: w.route ?? existing.route,
+      hasTrack: !!imported.points || existing.hasTrack,
+    },
+    points: imported.points,
+  };
+}

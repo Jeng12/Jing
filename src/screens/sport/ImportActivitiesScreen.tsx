@@ -13,9 +13,16 @@ import {
 } from '../../services/healthConnect';
 import { saveTrack } from '../../services/trackStore';
 import { pickActivityFile } from '../../services/pickActivityFile';
-import { ImportedWorkout, workoutFromFile, workoutFromSession } from '../../services/importWorkout';
+import {
+  ImportedWorkout,
+  addRouteTo,
+  findSameActivity,
+  workoutFromFile,
+  workoutFromSession,
+} from '../../services/importWorkout';
 import { ImportError, parseActivityFile } from '../../utils/activityImport';
 import { SPORTS, formatDuration } from '../../utils/sports';
+import { Workout } from '../../types/tracker';
 import AuthButton from '../../components/AuthButton';
 import ScreenHeader from '../../components/ScreenHeader';
 import colors from '../../theme/colors';
@@ -29,9 +36,9 @@ const ROUTE_BADGE: Record<WatchSession['route'], string> = {
 };
 
 const EXPORT_STEPS = [
-  'On connect.garmin.com, open the activity.',
+  'Open connect.garmin.com in a browser and open the activity. On the phone, turn on "Desktop site" in the Chrome menu if you cannot see the gear icon.',
   'Tap the gear icon (⚙) and choose Export to GPX, Export to TCX, or Export Original (a .zip with the FIT file).',
-  'Send the file to this phone (email, Google Drive or a USB cable), then choose it below.',
+  'Choose the file below (it is in Downloads). If the activity is already in Jing without a map, the map is added to it.',
 ];
 
 export default function ImportActivitiesScreen({ navigation }: Props) {
@@ -65,12 +72,19 @@ export default function ImportActivitiesScreen({ navigation }: Props) {
     }
   };
 
-  const importSession = async (session: WatchSession) => {
+  /** Imports a session, or with `existing`, only adds its route to the workout already in Jing. */
+  const importSession = async (session: WatchSession, existing?: Workout) => {
     setBusyId(session.id);
     setMessage('');
     try {
-      const result = await importWatchSession(session);
-      await save(workoutFromSession(session, result, data.goals));
+      const result = workoutFromSession(session, await importWatchSession(session), data.goals);
+      if (!existing) return await save(result);
+      if (!result.points) {
+        setMessage('Android did not share the route for this activity, so there is still no map. You can import its file below.');
+        setBusyId(null);
+        return;
+      }
+      await save(addRouteTo(existing, result));
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not import this activity.');
       setBusyId(null);
@@ -84,12 +98,14 @@ export default function ImportActivitiesScreen({ navigation }: Props) {
       if (!file) return;
       setBusyId('file');
       const result = workoutFromFile(parseActivityFile(file.name, file.bytes), data.goals);
-      if (imported.has(result.workout.externalId)) {
-        setMessage('This activity is already in Jing.');
+      // The same activity may already be here, e.g. imported from Health Connect without its map.
+      const same = findSameActivity(data.workouts, result.workout.startedAt);
+      if (imported.has(result.workout.externalId) || same?.hasTrack) {
+        setMessage('This activity is already in Jing with its map.');
         setBusyId(null);
         return;
       }
-      await save(result);
+      await save(same ? addRouteTo(same, result) : result);
     } catch (e) {
       setMessage(e instanceof ImportError ? e.message : `Could not read this file${e instanceof Error ? `: ${e.message}` : '.'}`);
       setBusyId(null);
@@ -112,7 +128,8 @@ export default function ImportActivitiesScreen({ navigation }: Props) {
             ) : (
               sessions.map(s => {
                 const sport = SPORTS[s.sport];
-                const done = imported.has(`hc:${s.id}`);
+                const existing = data.workouts.find(w => w.externalId === `hc:${s.id}`) ?? findSameActivity(data.workouts, s.startedAt);
+                const canAddMap = !!existing && !existing.hasTrack && s.route !== 'none';
                 const seconds = (new Date(s.endedAt).getTime() - new Date(s.startedAt).getTime()) / 1000;
                 return (
                   <View key={s.id} style={styles.row}>
@@ -129,10 +146,14 @@ export default function ImportActivitiesScreen({ navigation }: Props) {
                       </Text>
                       <Text style={[styles.badge, s.route === 'none' && styles.badgeMuted]}>{ROUTE_BADGE[s.route]}</Text>
                     </View>
-                    {done ? (
-                      <Ionicons name="checkmark-circle" size={22} color={colors.success} accessibilityLabel="Imported" />
-                    ) : busyId === s.id ? (
+                    {busyId === s.id ? (
                       <ActivityIndicator color={colors.primary} />
+                    ) : canAddMap ? (
+                      <TouchableOpacity style={styles.importBtn} onPress={() => importSession(s, existing)} disabled={!!busyId}>
+                        <Text style={styles.importText}>Add map</Text>
+                      </TouchableOpacity>
+                    ) : existing ? (
+                      <Ionicons name="checkmark-circle" size={22} color={colors.success} accessibilityLabel="Imported" />
                     ) : (
                       <TouchableOpacity style={styles.importBtn} onPress={() => importSession(s)} disabled={!!busyId}>
                         <Text style={styles.importText}>Import</Text>

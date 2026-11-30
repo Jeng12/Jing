@@ -9,7 +9,10 @@ import { SPORTS, formatDistance, formatDuration, formatPace, formatSpeed } from 
 import { ZONE_LIST } from '../../utils/heartRate';
 import { pointsFromRoute } from '../../utils/mapHtml';
 import { workoutTitle } from '../../utils/track';
-import { loadTrack } from '../../services/trackStore';
+import { loadTrack, saveTrack } from '../../services/trackStore';
+import { pickActivityFile } from '../../services/pickActivityFile';
+import { addRouteTo, workoutFromFile } from '../../services/importWorkout';
+import { ImportError, parseActivityFile } from '../../utils/activityImport';
 import { TrackPoint } from '../../types/tracker';
 import RouteMapCard from '../../components/RouteMapCard';
 import AuthButton from '../../components/AuthButton';
@@ -40,6 +43,8 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
   const [width, setWidth] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [addingMap, setAddingMap] = useState(false);
+  const [mapMessage, setMapMessage] = useState('');
 
   const workout = workoutId ? data.workouts.find(w => w.id === workoutId) : draft;
   const isDraft = !workoutId;
@@ -109,6 +114,33 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
   ];
 
   const mapPoints = track ?? (workout.route && workout.route.length > 1 ? pointsFromRoute(workout.route) : null);
+  const hasMap = !!mapPoints && mapPoints.length > 1;
+  const fromWatch = workout.source === 'garmin' || workout.source === 'healthconnect';
+
+  // Adds the route from a Garmin export (GPX, TCX, FIT or zip) to this workout.
+  const addMapFromFile = async () => {
+    setMapMessage('');
+    try {
+      const file = await pickActivityFile();
+      if (!file) return;
+      setAddingMap(true);
+      const imported = workoutFromFile(parseActivityFile(file.name, file.bytes), data.goals);
+      const fileStart = new Date(imported.workout.startedAt);
+      if (Math.abs(fileStart.getTime() - start.getTime()) > 30 * 60 * 1000) {
+        setMapMessage(
+          `This file is a different activity (${fileStart.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}). Choose the file for this workout.`,
+        );
+        return;
+      }
+      const { workout: updated, points } = addRouteTo(workout, imported);
+      if (points) await saveTrack(workout.id, points);
+      addWorkout(updated);
+    } catch (e) {
+      setMapMessage(e instanceof ImportError ? e.message : `Could not read this file${e instanceof Error ? `: ${e.message}` : '.'}`);
+    } finally {
+      setAddingMap(false);
+    }
+  };
   const title = workoutTitle(workout, sport.label);
 
   return (
@@ -165,7 +197,26 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
           ))}
         </View>
 
-        {mapPoints && mapPoints.length > 1 && (
+        {!isDraft && !hasMap && !hasTrack && sport.gps && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>No map for this workout</Text>
+            <Text style={styles.body}>
+              {fromWatch
+                ? 'Garmin Connect did not share the GPS route with Health Connect. '
+                : 'This workout has no GPS route. '}
+              Add it from the activity file: on connect.garmin.com open the activity, tap the gear icon (⚙) and choose
+              Export to GPX, then choose that file here.
+            </Text>
+            <AuthButton
+              title={addingMap ? 'Adding map…' : 'Add map from a file'}
+              onPress={addingMap ? () => undefined : addMapFromFile}
+              style={styles.addMap}
+            />
+            {!!mapMessage && <Text style={styles.mapMessage}>{mapMessage}</Text>}
+          </View>
+        )}
+
+        {hasMap && mapPoints && (
           <RouteMapCard
             points={mapPoints}
             routeColor={sport.color}
@@ -291,6 +342,9 @@ const styles = StyleSheet.create({
   statValue: { color: colors.white, fontSize: 20, fontWeight: '800', marginTop: 4 },
   card: { backgroundColor: colors.card, borderRadius: 20, padding: 16, marginBottom: 16 },
   cardTitle: { color: colors.white, fontSize: 15, fontWeight: '700', marginBottom: 12 },
+  body: { color: colors.gray, fontSize: 13, lineHeight: 19 },
+  addMap: { marginTop: 14 },
+  mapMessage: { color: colors.white, fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 10 },
   zoneRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   zoneLabel: { color: colors.white, fontSize: 13, fontWeight: '700', width: 24 },
   zoneTrack: { flex: 1, height: 10, borderRadius: 5, backgroundColor: colors.ringTrack, overflow: 'hidden' },
