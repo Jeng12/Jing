@@ -62,7 +62,24 @@
           "locationWhenInUsePermission": "Jing uses your location to measure distance and pace during workouts."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Jing adds your photos to your workouts.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Jing adds your photos to your workouts.",
+          "savePhotosPermission": "Jing saves your flyby videos to your gallery.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": []
+        }
+      ]
     ]
   }
 }

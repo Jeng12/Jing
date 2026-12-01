@@ -125,7 +125,14 @@ export function cropWorkout(
 ): { workout: Workout; points: TrackPoint[] } {
   const cropped = cropTrack(points, fromSec, toSec);
   const firstKept = points.find(p => p[0] >= fromSec)?.[0] ?? 0;
-  const shifted = { ...workout, startedAt: new Date(new Date(workout.startedAt).getTime() + firstKept * 1000).toISOString() };
+  const end = cropped[cropped.length - 1]?.[0] ?? 0;
+  // Photos keep their place on the route; ones in a cut-off part move to the nearest end.
+  const photos = workout.photos?.map(p => ({ ...p, at: Math.min(Math.max(p.at - firstKept, 0), end) }));
+  const shifted = {
+    ...workout,
+    startedAt: new Date(new Date(workout.startedAt).getTime() + firstKept * 1000).toISOString(),
+    photos,
+  };
   return { workout: applyTrack(shifted, cropped, maxHeartRate), points: cropped };
 }
 

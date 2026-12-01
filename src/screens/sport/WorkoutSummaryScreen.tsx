@@ -15,6 +15,8 @@ import { addRouteTo, workoutFromFile } from '../../services/importWorkout';
 import { ImportError, parseActivityFile } from '../../utils/activityImport';
 import { TrackPoint } from '../../types/tracker';
 import RouteMapCard from '../../components/RouteMapCard';
+import WorkoutPhotos from '../../components/WorkoutPhotos';
+import { usePhotoSources } from '../../store/usePhotoSources';
 import AuthButton from '../../components/AuthButton';
 import ScreenHeader from '../../components/ScreenHeader';
 import Sparkline from '../../components/Sparkline';
@@ -62,6 +64,8 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
       cancelled = true;
     };
   }, [trackKey, isDraft, draftTrack]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const photoSources = usePhotoSources(workout?.photos);
 
   if (!workout) {
     return (
@@ -223,8 +227,13 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
             routeColor={sport.color}
             maxHeartRate={data.goals.maxHeartRate}
             showSpeed={sport.showSpeed}
+            photos={photoSources}
             onPlayFlyby={() => navigation.navigate('RoutePlayback', isDraft ? undefined : { workoutId: workout.id })}
           />
+        )}
+
+        {!isDraft && hasMap && mapPoints && (
+          <WorkoutPhotos workout={workout} points={mapPoints} onChange={photos => addWorkout({ ...workout, photos })} />
         )}
 
         {workout.heartRateSeries && workout.heartRateSeries.length > 1 && (

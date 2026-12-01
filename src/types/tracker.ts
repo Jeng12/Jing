@@ -71,6 +71,21 @@ export type TrackPoint = [number, number, number, number | null, number | null];
 export type WorkoutSource = 'jing' | 'garmin' | 'healthconnect' | 'file';
 
 /** A workout recorded in Sport mode, or imported from Garmin / a GPX, TCX or FIT file. */
+/** A photo shown on the route map and in the flyby, where it was taken. */
+export interface WorkoutPhoto {
+  id: string;
+  /** The image file kept by Jing (file:// on the phone, a data: URI on web). */
+  uri: string;
+  width: number;
+  height: number;
+  /** Seconds from the start of the track where the photo pops up. */
+  at: number;
+  /** How `at` was found: the photo's time, its GPS position, moved by hand, or put at the end. */
+  placedBy: 'time' | 'gps' | 'manual' | 'end';
+  /** When the photo was taken (ISO), from its EXIF data. */
+  takenAt?: string;
+}
+
 export interface Workout {
   id: string;
   sport: SportKey;
@@ -100,6 +115,8 @@ export interface Workout {
   route?: [number, number][];
   /** AI Coach analysis of this workout, kept so it is not requested again. */
   coachReport?: CoachReport;
+  /** Photos placed along the route (files kept by photoStore). */
+  photos?: WorkoutPhoto[];
 }
 
 export type CoachArea = 'sleep' | 'activity' | 'heart' | 'workouts' | 'learning' | 'hydration' | 'mood' | 'overall';

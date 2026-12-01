@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { deleteTrack } from '../services/trackStore';
+import { deleteWorkoutPhotos } from '../services/photoStore';
 import {
   HealthLog,
   ProgressSummary,
@@ -202,6 +203,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const removeWorkout = useCallback((id: string) => {
     setData(prev => ({ ...prev, workouts: prev.workouts.filter(w => w.id !== id) }));
     deleteTrack(id);
+    deleteWorkoutPhotos(id);
   }, []);
 
   const value = useMemo(

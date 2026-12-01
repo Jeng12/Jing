@@ -54,9 +54,9 @@ export function formatDistance(meters: number): string {
 /** Minutes per km as m:ss, or "--" when there is not enough distance yet. */
 export function formatPace(seconds: number, meters: number): string {
   if (meters < 20 || seconds <= 0) return '--';
-  const perKm = seconds / (meters / 1000);
+  const perKm = Math.round(seconds / (meters / 1000));
   if (perKm > 60 * 60) return '--';
-  return `${Math.floor(perKm / 60)}:${String(Math.round(perKm % 60)).padStart(2, '0')}`;
+  return `${Math.floor(perKm / 60)}:${String(perKm % 60).padStart(2, '0')}`;
 }
 
 export function formatSpeed(seconds: number, meters: number): string {

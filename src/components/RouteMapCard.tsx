@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { TrackPoint } from '../types/tracker';
-import { COLOR_MODES, MAP_STYLES, MapStyleKey, RouteColorMode } from '../utils/mapHtml';
+import { COLOR_MODES, MAP_STYLES, MapPhoto, MapStyleKey, RouteColorMode } from '../utils/mapHtml';
 import { useMapPrefs } from '../store/useMapPrefs';
 import RouteMap from './RouteMap';
 import ChipRow from './ChipRow';
@@ -13,13 +13,15 @@ interface Props {
   routeColor: string;
   maxHeartRate: number;
   showSpeed: boolean;
+  /** Photo pins on the route (tap one to see it). */
+  photos?: MapPhoto[];
   onPlayFlyby: () => void;
 }
 
 const STYLE_LABELS = Object.fromEntries(Object.entries(MAP_STYLES).map(([k, v]) => [k, v.label])) as Record<MapStyleKey, string>;
 
 /** The route on a real map inside a summary card, with style and colouring choices and a flyby button. */
-export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpeed, onPlayFlyby }: Props) {
+export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpeed, photos, onPlayFlyby }: Props) {
   const [prefs, setPrefs] = useMapPrefs();
   const hasHr = points.some(p => p[3]);
   const hasEle = points.some(p => p[4] !== null);
@@ -48,6 +50,7 @@ export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpe
         showSpeed={showSpeed}
         autoplay={false}
         fullScreen={false}
+        photos={photos}
       />
       <View style={styles.options}>
         <ChipRow label="Map style" options={STYLE_LABELS} value={prefs.style} onChange={style => setPrefs({ style })} />
