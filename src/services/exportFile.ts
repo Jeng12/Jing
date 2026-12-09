@@ -3,17 +3,17 @@ import * as Sharing from 'expo-sharing';
 import * as MediaLibrary from 'expo-media-library';
 import { base64ToUint8Array } from '../utils/base64';
 
-// The flyby video arrives from the map page in base64 chunks; they are written straight to a file in the
-// cache, which can then be shared or saved to the gallery. Web resolves to videoExport.web.ts.
+// Exports (flyby video, share images, GIFs) arrive from the map page in base64 chunks; they are written straight
+// to a file in the cache, which can then be shared or saved to the gallery. Web resolves to exportFile.web.ts.
 
-export interface VideoWriter {
+export interface FileWriter {
   append: (base64: string) => void;
   /** Closes the file and returns its URI. */
   finish: () => Promise<string>;
   abort: () => void;
 }
 
-export function createVideoWriter(name: string, _mime: string): VideoWriter {
+export function createFileWriter(name: string, _mime: string): FileWriter {
   const file = new File(Paths.cache, name);
   if (file.exists) file.delete();
   file.create();
@@ -40,15 +40,15 @@ export function createVideoWriter(name: string, _mime: string): VideoWriter {
   };
 }
 
-export async function shareVideo(uri: string, mime: string, _name: string): Promise<void> {
+export async function shareFile(uri: string, mime: string, _name: string): Promise<void> {
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this phone.');
-  await Sharing.shareAsync(uri, { mimeType: mime, dialogTitle: 'Share your flyby' });
+  await Sharing.shareAsync(uri, { mimeType: mime, dialogTitle: 'Share your workout' });
 }
 
 /** Saves to the phone's gallery (no permission needed on Android 13 and newer). */
-export async function saveVideoToGallery(uri: string, _name: string): Promise<void> {
+export async function saveToGallery(uri: string, _name: string): Promise<void> {
   const permission = await MediaLibrary.requestPermissionsAsync(true, []);
-  if (!permission.granted) throw new Error('Jing needs permission to save the video to your gallery.');
+  if (!permission.granted) throw new Error('Jing needs permission to save to your gallery.');
   await MediaLibrary.saveToLibraryAsync(uri);
 }
 

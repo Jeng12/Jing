@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), imports Garmin activities (automatically from Garmin Connect with the user's Personal API key, or from Health Connect or GPX/TCX/FIT files), shows routes on an animated map (dark, light, streets or satellite) with a Strava-style flyby in which the workout's photos pop up where they were taken, exports the flyby as an MP4 video, lets workouts be edited and trimmed, shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key. Garmin Connect is only read, with the user's own Personal API key.
+**Jing** is a React Native (Expo) health tracking app with a dark theme. It tracks daily health (steps, sleep, exercise, water, mood), learning sessions and heart rate, records workouts in Sport mode (timer, GPS distance and pace, live heart rate and zones), imports Garmin activities (automatically from Garmin Connect with the user's Personal API key, or from Health Connect or GPX/TCX/FIT files), shows routes on an animated map (dark, light, streets or satellite) with a Strava-style flyby in which the workout's photos pop up where they were taken, exports the flyby as an MP4 video, makes Strava-style share images (map story, map card, photo card, and route/stats/chart stickers with a transparent background) as PNG or animated GIF, lets workouts be edited and trimmed, shows week-over-week trends, sends a daily summary notification, and has an AI Coach (Gemini or Claude, chosen with the user's API key) that analyses the last two weeks, single workouts, and answers questions. It reads Garmin watch data on Android two ways: synced data through Health Connect, and live heart rate over Bluetooth. Sign-in is a local mock and there is no backend: all data stays on the device, except the data summary sent to Gemini or Claude when the user runs the AI Coach with their own API key. Garmin Connect is only read, with the user's own Personal API key.
 
 ## Commands
 
@@ -32,6 +32,7 @@ If the web dev server keeps serving old code after edits, restart it with `npx e
 - **expo-location** (workout GPS, foreground only), **expo-keep-awake** (screen stays on during a workout)
 - **Route map**: MapLibre GL JS (pinned `5.24.1`, loaded from unpkg) + OpenFreeMap styles (no API key), Esri World Imagery for satellite, inside **react-native-webview** (iframe on web)
 - **Video export**: WebCodecs `VideoEncoder` in the map page + **mp4-muxer** `5.2.2` / **webm-muxer** `5.1.4` (unpkg, loaded on demand); **expo-sharing**, **expo-media-library** (save to gallery), **expo-keep-awake**
+- **Share images**: 2D canvas in the map page; GIFs with **gifenc** `1.0.3` (ESM from unpkg, `import()` on demand)
 - **Photos**: **expo-image-picker** (gallery, EXIF), **expo-image-manipulator** (resize to 1280 px)
 - **Garmin Connect Personal API** (`personal.connectapi.garmin.com`, the user's own key) over `fetch`
 - **Imports**: **@garmin/fitsdk** (FIT), **fflate** (Garmin "Export Original" zip), **expo-document-picker** + **expo-file-system**; **@react-native-community/slider** for trimming
@@ -56,6 +57,8 @@ src/
     WorkoutContext.tsx        # active workout (timer, pauses, GPS, heart rate, full track) and the unsaved draft + draftTrack
     GarminSyncContext.tsx     # Garmin key, one-at-a-time imports, automatic check for new activities (AsyncStorage 'jing.garminSync.v1')
     useMapPrefs.ts            # remembered map style and route colouring
+    useWorkoutTrack.ts        # a saved workout (or the draft) and its full track
+    useMapExport.ts           # runs an export in the map page: progress, file chunks, share / save to gallery
     usePhotoSources.ts        # a workout's photos as data: URIs for the map page
   services/
     healthConnect.android.ts  # reads Garmin data from Health Connect + diagnostics
@@ -73,7 +76,7 @@ src/
     importWorkout.ts          # imported file / Health Connect session / Garmin activity → Workout + compact track; findSameActivity, addRouteTo
     pickActivityFile.ts       # document picker + read bytes (pickActivityFile.web.ts for web)
     photoStore.ts             # resized photo copies in documents/photos/<workout>/ (photoStore.web.ts: data: URIs)
-    videoExport.ts            # write the video chunks to a cache file, share, save to gallery (videoExport.web.ts: download)
+    exportFile.ts             # write exported chunks to a cache file, share, save to gallery (exportFile.web.ts: download)
     apiKeyStore.ts            # AI { provider, key } and the Garmin key in SecureStore (apiKeyStore.web.ts: localStorage); bare AI keys from older versions still load
   utils/
     trackerStats.ts  # pure stats: effectiveHealth, periodTotals, streak, dailyValue, buildSummary, ...
@@ -83,11 +86,13 @@ src/
     geo.ts           # haversine distance, route thinning, route → SVG points
     track.ts         # track stats (distance, elevation, heart-rate zones), compactTrack, cropWorkout, workoutTitle
     activityImport.ts # GPX / TCX / FIT / zip readers, sportFromName, file fingerprint
-    mapHtml.ts       # builds the self-contained map page: route animation, satellite, photo pop-ups, video export
+    mapHtml.ts       # builds the self-contained map page (types, config, HTML/CSS); its script is assembled from mapPage/
+    mapPage/         # page script parts in one IIFE: core (data, colours, style), player (replay, pop-ups), video (MP4 export + canvas helpers), share (templates, PNG, GIF), commands
+    shareInfo.ts     # buildVideoInfo: title, facts and totals of a workout for the video and share images
     photoPlacement.ts # where a photo goes on the route: EXIF time, else GPS, else the end
     base64.ts        # fast base64 → Uint8Array for the video chunks
     textDecoderPolyfill.ts # UTF-8 TextDecoder for Hermes, needed by the FIT decoder
-  components/        # AuthButton, AuthInput, ScreenHeader, Stepper, ProgressRing, BarChart, Sparkline, TrendCard, IconBadge, ChipRow, RouteMap (.web.tsx: iframe; ref.send + onMessage), RouteMapCard, WorkoutPhotos
+  components/        # AuthButton, AuthInput, ScreenHeader, Stepper, ProgressRing, BarChart, Sparkline, TrendCard, IconBadge, ChipRow, RouteMap (.web.tsx: iframe; ref.send + onMessage), RouteMapCard (Play flyby + Share), WorkoutPhotos, ExportSheet
   screens/
     auth/            # Root (welcome), Login, SignUp, Verification, ResetPassword, CreateNewPassword
     today/TodayScreen.tsx     # dashboard: rings, heart/sleep/water/mood tiles, quick water add
@@ -95,7 +100,8 @@ src/
     sport/WorkoutScreen.tsx       # recording: timer, heart rate + zone, distance, pace/speed, calories, pause/finish
     sport/WorkoutSummaryScreen.tsx # results, route shape, heart-rate chart, zones; save/discard or delete
     sport/HeartRateScreen.tsx     # connect the watch's Broadcast Heart Rate, live bpm, zones
-    sport/RoutePlaybackScreen.tsx # full-screen flyby (autoplay, 3D follow camera, photo pop-ups) + Export video
+    sport/RoutePlaybackScreen.tsx # full-screen flyby (autoplay, 3D follow camera, photo pop-ups) + Share
+    sport/ShareWorkoutScreen.tsx  # share styles with live preview; PNG, GIF or video
     sport/EditWorkoutScreen.tsx   # title, sport, notes, trim start/end, delete
     sport/ImportActivitiesScreen.tsx # Garmin Connect (API key), Garmin via Health Connect, GPX/TCX/FIT file import
     sport/GarminConnectSection.tsx   # key setup, automatic-import switch, activity list, Import / Add map / Import all new
@@ -119,7 +125,7 @@ AuthStack (NativeStack)       ← when signed out
 AppStack (NativeStack)        ← when signed in
   Tabs (BottomTabs): Today | Sport | Trends | Learn | Profile
   LogHealth, Summary, Watch, Goals, EditProfile, HeartRate, Coach, Workout, WorkoutSummary,
-  RoutePlayback, EditWorkout, ImportActivities   ← opened from any tab
+  RoutePlayback, ShareWorkout, EditWorkout, ImportActivities   ← opened from any tab
 ```
 
 Login and sign-up call `signIn()`; Profile's Log out calls `signOut()`. Type screens with `TabScreenProps<'Today'>`, `AppScreenProps<'Watch'>` or `AuthScreenProps<'Login'>` from `src/types/navigation.ts`. From a tab, open another tab with `navigation.navigate('Tabs', { screen: 'Sport' })`. Finishing a workout replaces `Workout` with `WorkoutSummary`, so Back returns to the tabs.
@@ -151,7 +157,8 @@ Login and sign-up call `signIn()`; Profile's Log out calls `signOut()`. Type scr
 - **Map** (`mapHtml.ts`): the route line uses `lineMetrics` + a `line-gradient` `step` expression on `line-progress`, rebuilt each frame up to the current position, so it draws itself and can be coloured by heart-rate zone, pace (≈30 s window, 10th–90th percentile ramp) or elevation. The camera follows with pitch 60 and a smoothed bearing to a point ~60 m ahead, or stays on the overview. Playback is 24 s for the whole route at 1× (2×, 4×), with a scrubber. Embedded maps use `cooperativeGestures` so the page still scrolls. On web the iframe is sandboxed (no access to the app's storage, where the web build keeps the API key), so the page installs an in-memory `localStorage` for MapLibre.
 - **Satellite**: Esri World Imagery raster tiles (free for personal, non-commercial use with the attribution in `SATELLITE_ATTRIBUTION`, also drawn on exported videos), with the text-only symbol layers of OpenFreeMap's liberty style laid on top in white with a dark halo (`hybridStyle`); imagery alone if that style cannot load within 6 s.
 - **Photos** (`Workout.photos`, `WorkoutPhotos` on the summary): picked with expo-image-picker (`exif: true`), resized to 1280 px JPEG and kept under `documents/photos/<workoutId>/` (`photoStore`). `placePhoto` uses the EXIF time (read in the phone's time zone, ±10 min around the workout), else the EXIF GPS position within 250 m of the route, else the end; a slider moves a photo along the route (`placedBy: 'manual'`). Trimming shifts and clamps photos; deleting a workout deletes its photos. The map page gets them as data: URIs (`usePhotoSources`; the WebView cannot read app files): round pins on the route (tap to open) and, during the flyby, the replay pauses at each photo (2.6 s at 1×) while it pops up.
-- **Video export** (RoutePlayback → Export video): the app sends `{type:'export'}` (`RouteMapHandle.send`: `injectJavaScript` on Android, `postMessage` to the iframe on web). The page resizes the map to 360×640 CSS px at pixel ratio 2 (720×1280), then renders every frame of a fixed timeline (`buildPlan`: 1.8 s title over the whole route, 1.6 s zoom in, the 24 s flyby with a 2.8 s stop per photo, 1.6 s zoom out, 3.2 s totals card), waits for tiles (`settle`, ≤1.5 s per frame, 0.25 s after three misses in a row), composites the WebGL canvas (`preserveDrawingBuffer`, `fadeDuration: 0` in full screen) with pins, runner, stats panel, photo card, title/outro and attribution on a 2D canvas, and encodes it with `VideoEncoder` (H.264 Baseline/Main/High into MP4, else VP9/VP8 into WebM) at 4 Mbit/s. The file goes back to the app as base64 chunks (`export-file`, `export-chunk`, `export-done`), written to the cache with a `FileHandle`, then shared (expo-sharing) or saved to the gallery (expo-media-library, write-only: no permission on Android 13+). The screen stays awake while it runs; Cancel or leaving the screen stops it.
+- **Video export** (Share → Video): the app sends `{type:'export'}` (`RouteMapHandle.send`: `injectJavaScript` on Android, `postMessage` to the iframe on web). The page resizes the map to 360×640 CSS px at pixel ratio 2 (720×1280), then renders every frame of a fixed timeline (`buildPlan`: 1.8 s title over the whole route, 1.6 s zoom in, the 24 s flyby with a 2.8 s stop per photo, 1.6 s zoom out, 3.2 s totals card), waits for tiles (`settle`, ≤1.5 s per frame, 0.25 s after three misses in a row), composites the WebGL canvas (`preserveDrawingBuffer`, `fadeDuration: 0` in full screen) with pins, runner, stats panel, photo card, title/outro and attribution on a 2D canvas, and encodes it with `VideoEncoder` (H.264 Baseline/Main/High into MP4, else VP9/VP8 into WebM) at 4 Mbit/s. The file goes back to the app as base64 chunks (`export-file`, `export-chunk`, `export-done`), written to the cache with a `FileHandle`, then shared (expo-sharing) or saved to the gallery (expo-media-library, write-only: no permission on Android 13+). The screen stays awake while it runs; Cancel or leaving the screen stops it.
+- **Share images** (`ShareWorkoutScreen`, from the summary map card or the flyby): the map page runs in share mode (`RouteMapOptions.share`), shows a preview canvas and keeps the map hidden for snapshots. Templates (`TEMPLATES` in `mapPage/share.ts`, 1080 px wide): `story` 1080×1920 and `post` 1080×1350 over a map snapshot (map resized to the template's area at pixel ratio 2, `cameraForBounds` with padding, Jing's route layers hidden), `photo` over a workout photo, and transparent stickers `route`, `stats`, `routeStats`, `chart` (elevation, else heart rate, else pace) in white, black or the sport colour. The route is drawn on the canvas (projected with `map.project`, or Web Mercator fitted to a box for stickers), in the colour mode with ~150 colour steps. Template, colour and photo change with `{type:'share-set'}` without reloading (`routeMapKey` leaves them out); the page answers `share-ready`. PNG: the full-size canvas via `toBlob` (alpha kept). GIF: half size, 15 fps, 3.4 s of drawing (numbers count up) + 1.6 s hold, one palette quantized from the last frame; map templates write only changed pixels (transparent index, dispose 1), stickers write whole frames with 1-bit transparency (dispose 2) and leave out shadows and half-transparent fills. Exports (video, PNG, GIF) run one at a time through `runJob`/`exclusive`, after any snapshot, and come back as `export-file` (mime, ext, kind, width, height) + chunks; `useMapExport` writes them and `ExportSheet` offers Share or Save to gallery.
 - **Editing** (`EditWorkoutScreen`): title, sport, notes; trimming with `cropWorkout` moves `startedAt`, re-bases the track and recomputes distance, time, elevation, heart-rate stats and calories (scaled, or re-estimated from MET for Jing workouts), and clears the saved AI analysis.
 
 ### AI Coach
@@ -201,7 +208,8 @@ All colors come from `src/theme/colors.ts` — import the `Colors` object, never
 2. **iOS watch support** — Health Connect and BLE are wired for Android only (iOS would need HealthKit and BLE permission strings).
 3. **Background workouts** — GPS only counts while Jing is open (the screen is kept on); recording with the screen locked would need a location foreground service.
 4. **Real-time steps** — only heart rate is live; steps, sleep and activities arrive when Garmin Connect syncs to Health Connect. Truly live steps would need a Connect IQ watch app or Garmin's licensed Health SDK.
-5. **Video export** needs WebCodecs in Android System WebView (Chromium 94+) and runs only while Jing is open; old WebViews get an "update Android System WebView" message. Long routes are always 24 s of flyby, so the video is about 35–40 s plus 2.8 s per photo.
-6. **Garmin routes** come from the Garmin Connect Personal API (needs the user's key, which expires after at most a year) or from Health Connect when Garmin shares them; otherwise from a GPX/TCX/FIT export. Automatic import only runs while Jing is open (no background fetch or push from Garmin). Map tiles and MapLibre load from the internet (no offline maps).
-7. **Notification text** is fixed when scheduled; it reflects data as of the last time the app was open.
-8. **Unused auth assets** — the social sign-in buttons on the welcome screen do nothing.
+5. **GIF export** animates the route drawing on the overview, not the 3D flyby (a flyby GIF would be far too large); the flyby is the MP4. GIF transparency is 1-bit, so sticker GIFs have no soft shadows.
+6. **Video export** needs WebCodecs in Android System WebView (Chromium 94+) and runs only while Jing is open; old WebViews get an "update Android System WebView" message. Long routes are always 24 s of flyby, so the video is about 35–40 s plus 2.8 s per photo.
+7. **Garmin routes** come from the Garmin Connect Personal API (needs the user's key, which expires after at most a year) or from Health Connect when Garmin shares them; otherwise from a GPX/TCX/FIT export. Automatic import only runs while Jing is open (no background fetch or push from Garmin). Map tiles and MapLibre load from the internet (no offline maps).
+8. **Notification text** is fixed when scheduled; it reflects data as of the last time the app was open.
+9. **Unused auth assets** — the social sign-in buttons on the welcome screen do nothing.

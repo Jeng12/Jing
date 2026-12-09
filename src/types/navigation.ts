@@ -34,6 +34,8 @@ export type AppStackParamList = {
   WorkoutSummary: { workoutId?: string } | undefined;
   /** Full-screen animated route; without an id, the unsaved draft. */
   RoutePlayback: { workoutId?: string } | undefined;
+  /** Share images, GIF and video of a workout (no id: the unsaved draft). */
+  ShareWorkout: { workoutId?: string } | undefined;
   EditWorkout: { workoutId: string };
   ImportActivities: undefined;
 };

@@ -229,6 +229,7 @@ export default function WorkoutSummaryScreen({ navigation, route }: Props) {
             showSpeed={sport.showSpeed}
             photos={photoSources}
             onPlayFlyby={() => navigation.navigate('RoutePlayback', isDraft ? undefined : { workoutId: workout.id })}
+            onShare={() => navigation.navigate('ShareWorkout', isDraft ? undefined : { workoutId: workout.id })}
           />
         )}
 

@@ -1,14 +1,14 @@
 import { base64ToUint8Array } from '../utils/base64';
 
-// Web (development): the video is collected in memory and downloaded as a file.
+// Web (development): the file is collected in memory and downloaded.
 
-export interface VideoWriter {
+export interface FileWriter {
   append: (base64: string) => void;
   finish: () => Promise<string>;
   abort: () => void;
 }
 
-export function createVideoWriter(_name: string, mime: string): VideoWriter {
+export function createFileWriter(_name: string, mime: string): FileWriter {
   const parts: Uint8Array[] = [];
   return {
     append: base64 => {
@@ -30,11 +30,11 @@ function download(uri: string, name: string) {
   a.remove();
 }
 
-export async function shareVideo(uri: string, _mime: string, name: string): Promise<void> {
+export async function shareFile(uri: string, _mime: string, name: string): Promise<void> {
   download(uri, name);
 }
 
-export async function saveVideoToGallery(uri: string, name: string): Promise<void> {
+export async function saveToGallery(uri: string, name: string): Promise<void> {
   download(uri, name);
 }
 

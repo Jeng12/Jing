@@ -21,6 +21,7 @@ import WorkoutScreen from './src/screens/sport/WorkoutScreen';
 import WorkoutSummaryScreen from './src/screens/sport/WorkoutSummaryScreen';
 import CoachScreen from './src/screens/coach/CoachScreen';
 import RoutePlaybackScreen from './src/screens/sport/RoutePlaybackScreen';
+import ShareWorkoutScreen from './src/screens/sport/ShareWorkoutScreen';
 import EditWorkoutScreen from './src/screens/sport/EditWorkoutScreen';
 import ImportActivitiesScreen from './src/screens/sport/ImportActivitiesScreen';
 import TrendsScreen from './src/screens/trends/TrendsScreen';
@@ -102,6 +103,7 @@ function SignedInApp() {
       <AppStack.Screen name="HeartRate" component={HeartRateScreen} />
       <AppStack.Screen name="Coach" component={CoachScreen} />
       <AppStack.Screen name="RoutePlayback" component={RoutePlaybackScreen} />
+      <AppStack.Screen name="ShareWorkout" component={ShareWorkoutScreen} />
       <AppStack.Screen name="EditWorkout" component={EditWorkoutScreen} />
       <AppStack.Screen name="ImportActivities" component={ImportActivitiesScreen} />
       <AppStack.Screen name="Workout" component={WorkoutScreen} options={{ animation: 'slide_from_bottom' }} />

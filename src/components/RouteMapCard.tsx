@@ -16,12 +16,14 @@ interface Props {
   /** Photo pins on the route (tap one to see it). */
   photos?: MapPhoto[];
   onPlayFlyby: () => void;
+  /** Opens the share styles (image, GIF, video). */
+  onShare?: () => void;
 }
 
 const STYLE_LABELS = Object.fromEntries(Object.entries(MAP_STYLES).map(([k, v]) => [k, v.label])) as Record<MapStyleKey, string>;
 
 /** The route on a real map inside a summary card, with style and colouring choices and a flyby button. */
-export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpeed, photos, onPlayFlyby }: Props) {
+export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpeed, photos, onPlayFlyby, onShare }: Props) {
   const [prefs, setPrefs] = useMapPrefs();
   const hasHr = points.some(p => p[3]);
   const hasEle = points.some(p => p[4] !== null);
@@ -34,10 +36,18 @@ export default function RouteMapCard({ points, routeColor, maxHeartRate, showSpe
     <View style={styles.card}>
       <View style={styles.head}>
         <Text style={styles.title}>Route</Text>
-        <TouchableOpacity style={styles.flyby} onPress={onPlayFlyby} accessibilityLabel="Play flyby">
-          <Ionicons name="play" size={14} color={colors.background} />
-          <Text style={styles.flybyText}>Play flyby</Text>
-        </TouchableOpacity>
+        <View style={styles.actions}>
+          {onShare && (
+            <TouchableOpacity style={styles.share} onPress={onShare} accessibilityLabel="Share workout">
+              <Ionicons name="share-social-outline" size={14} color={colors.primary} />
+              <Text style={styles.shareText}>Share</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.flyby} onPress={onPlayFlyby} accessibilityLabel="Play flyby">
+            <Ionicons name="play" size={14} color={colors.background} />
+            <Text style={styles.flybyText}>Play flyby</Text>
+          </TouchableOpacity>
+        </View>
       </View>
       <RouteMap
         height={300}
@@ -74,5 +84,17 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   flybyText: { color: colors.background, fontSize: 13, fontWeight: '700' },
+  actions: { flexDirection: 'row', gap: 8 },
+  share: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: colors.primary,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  shareText: { color: colors.primary, fontSize: 13, fontWeight: '700' },
   options: { gap: 8, marginTop: 10 },
 });
